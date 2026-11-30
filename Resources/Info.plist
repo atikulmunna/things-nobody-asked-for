@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>macToys</string>
+	<key>CFBundleExecutable</key>
+	<string>macToys</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.atikulmunna.mactoys</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>macToys</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Xcode Terminal asks Xcode which project is open, so each terminal starts in that project's folder, and passes ⌘B, ⌘R, ⌘U and ⌘. on to Xcode. Glass Notch asks Finder to move desktop icons out from under the stats widget.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Glass Notch shows your recent screenshots and Clipboard History copies new ones to your clipboard, and macOS saves screenshots to the Desktop.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Clipboard History copies each new screenshot to your clipboard, and your screenshots are saved in Documents.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Clipboard History copies each new screenshot to your clipboard, and your screenshots are saved in Downloads.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Clipboard History, Glass Notch, Always on Top and Xcode Terminal. MediaRemoteAdapter is BSD 3-Clause; SwiftTerm is MIT.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+</dict>
+</plist>

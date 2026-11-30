@@ -1,0 +1,197 @@
+<p align="center">
+  <img src="docs/icon.png" width="160" alt="macToys icon">
+</p>
+
+<h1 align="center">macToys</h1>
+
+<p align="center">Small tools that make the Mac work the way I want, in one menu bar app, like PowerToys on Windows.</p>
+
+<p align="center">
+  <img src="docs/settings-general.png" width="760" alt="macToys Settings: the General page, with Clipboard History, Glass Notch, Always on Top and Xcode Terminal, each with an on/off switch">
+</p>
+
+macToys started as four separate apps (GlassClip, GlassNotch, GlassPin and GlassTerm). Now they're
+one app with one menu bar icon and one Settings window, where each tool can be switched on or off
+on its own.
+
+| Tool | What it does | Shortcut |
+| --- | --- | --- |
+| [**Clipboard History**](#clipboard-history) | Everything you copy, a shortcut away, plus emoji and screenshots ready to paste. Like Windows' Win+V | ⌃⌥V, emoji ⌃⌥E |
+| [**Glass Notch**](#glass-notch) | A Liquid Glass notch: now playing, calls, clipboard, Claude Code activity and screenshots, plus a stats widget on the desktop | hover the notch |
+| [**Always on Top**](#always-on-top) | Keep any window in front of all the others, with a coloured border around it. Like PowerToys' Always on Top | ⌃⌥T |
+| [**Xcode Terminal**](#xcode-terminal) | A terminal docked to Xcode's window, like VS Code's, one set of tabs per project | ⌃` |
+
+## Using it
+
+- **The menu bar icon** (a 2×2 grid) has a submenu for each tool that's on, with its actions, plus
+  Settings and Quit.
+- **Settings** has a General page (every tool with its switch, open at login, permissions) and a
+  page for each tool. Switching a tool off stops it completely: its shortcuts, windows and
+  background work.
+- macToys opens at login from the first launch, as PowerToys does. General turns that off.
+
+## Clipboard History
+
+Press **⌃⌥V** in any app. A glass panel opens next to your text cursor with everything you've
+copied. Click an item, or move with ↑↓ and press ↩, and it's pasted where you were typing.
+
+- Text, rich text, images and files, newest first. Copying the same thing again moves it to the top.
+- **Pin** items (⌘P) to keep them through Clear History, the history limit and restarts.
+- **Search** by typing as soon as the panel opens. **⇧↩** pastes without formatting, **⌘1–⌘9**
+  pastes the first nine items, **⌘⌫** deletes one.
+- **Emoji** (⌃⌥E, or ⇥ in the panel): search by name or keyword, browse by category with recent ones
+  first, pick a skin tone. Emoji are typed straight into the app, so your clipboard is left alone.
+- **Screenshots**, as on Windows: every screenshot is still saved and is also copied, ready to
+  paste. macOS writes a screenshot only once its floating thumbnail goes away, so Settings can turn
+  the thumbnail off.
+- Items that password managers mark as concealed are never recorded. History stays on this Mac.
+
+## Glass Notch
+
+<p align="center">
+  <img src="docs/glass-notch.gif" width="760" alt="Glass Notch opening from the notch: now playing with the wave seek bar, clipboard and Claude Code agents">
+</p>
+
+Liquid Glass that springs out of the hardware notch when you hover it. Three looks: Waterdrop
+(lensing glass over frost), Frosted and Clear.
+
+- **Now playing** for any app, browsers included: artwork, controls and a seek bar that flows like a
+  sound wave while music plays. While audio plays, the closed notch shows the artwork and an equalizer.
+- **Calls** in WhatsApp, FaceTime, Zoom, Teams, Slack, Discord, Telegram, Meet and others: the app's
+  icon and a call timer in the notch, plus mute and end call.
+- **Clipboard**: recent text, images and files as glass cards. Click one to paste it where you're typing.
+- **Claude Code**: what each session is doing (thinking, editing, running, reading, searching), its
+  steps and files edited, a little pixel character in the notch while it works, and your 5-hour and
+  weekly usage limits.
+- **Screenshots**: your latest ones to open, copy, drag or trash, plus Capture Area and Capture Text
+  (the text in an area is recognized on the Mac and copied).
+- **Stats widget** on the desktop, under your windows on every Space: CPU and GPU temperature,
+  memory and disk space. Desktop icons that land under it are moved to the next free spot.
+- Hides its live activities in fullscreen and brings them back when the pointer moves toward the notch.
+
+## Always on Top
+
+<img src="docs/settings-always-on-top.png" width="480" align="right" alt="Always on Top settings: a border preview, colour swatches, thickness and opacity sliders">
+
+Press **⌃⌥T** in any window to pin it above every other window. Press it again in that window to
+unpin it. Pin as many as you like.
+
+- A border around each pinned window, styled in Settings: **colour** (your accent colour, ten
+  presets or any colour), **thickness** (1–20 pt), **opacity**, and **rounded or square corners**.
+  It matches the window's own corner radius and follows it as it moves and resizes.
+- macOS doesn't let one app lift another app's window above the rest. So while you work in other
+  apps, macToys covers the pinned window with a live view of it. **Click** it to use the real window,
+  **scroll** it without clicking, or **drag** its title bar to move it.
+- A sound on pin and unpin (can be turned off). Pinned windows are listed in the menu; click one to unpin it.
+
+<br clear="right">
+
+## Xcode Terminal
+
+Press **⌃`** in Xcode and a real terminal slides up along the bottom of the Xcode window, already
+in your project's folder. Xcode has no integrated terminal and no plugin API for panels, so this is
+a panel docked to Xcode's front window that follows it as you move or resize it, and shows only
+while Xcode is in front.
+
+| Key | What it does |
+| --- | --- |
+| ⌃` | Show and focus the terminal; press again to hide it |
+| ⌃⇧` | New terminal |
+| ⌘T / ⌘W / ⌘K | New tab / close tab / clear |
+| ⌘B ⌘R ⌘U ⌘. ⇧⌘K | Passed on to Xcode (build, run, test, stop, clean) while you type in the terminal |
+
+- Each project gets its own terminals, and shells keep running when you hide the panel or switch apps.
+- It uses your Xcode theme's colours and console font, in light and dark mode.
+- Dock it at the bottom, top, left or right of the Xcode window, and resize or maximise it.
+- The ⌃` shortcuts work only while Xcode is in front, so ⌃` still reaches VS Code and other apps.
+
+## Permissions and privacy
+
+macToys asks for what the tools need in System Settings › Privacy & Security. Settings has an
+**Allow…** button for each.
+
+- **Device Control and Data Access** (older macOS versions call it Accessibility): pasting from
+  Clipboard History and Glass Notch, pinning windows, ending calls.
+- **Screen & System Audio Recording**: Always on Top's live view, and Glass Notch's Capture Area and
+  Capture Text. The live view is drawn on screen only, never recorded or saved.
+- Asked when first needed: the **Desktop** folder (screenshots), and **Automation** for Xcode (Xcode
+  Terminal) and Finder (the stats widget moving desktop icons).
+
+macToys doesn't connect to the internet and collects nothing. Clipboard history stays on this Mac in
+`~/Library/Application Support/macToys`. **Claude usage limits** are optional: "Connect" sets a small
+status line script in Claude Code's settings (backed up first) that hands the 5-hour and weekly
+numbers to Glass Notch. No credentials are read.
+
+## Install
+
+Download `macToys-1.0.0.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.0),
+open it and drag macToys into Applications.
+
+The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then
+open System Settings › Privacy & Security and click **Open Anyway** next to macToys. You only need to
+do this once. Requires macOS 26 Tahoe or newer.
+
+Or build it yourself (needs Xcode 26 or newer):
+
+```sh
+git clone -b mactoys https://github.com/atikulmunna/things-nobody-asked-for.git macToys
+cd macToys
+./build.sh install    # builds and installs macToys.app into /Applications
+```
+
+The build is signed ad hoc with its bundle ID as the designated requirement, so permissions stay
+granted across rebuilds.
+
+Coming from the standalone apps? On first launch each tool copies its settings from the old app, and
+Clipboard History copies its history. Quit the old apps (or move them to the Trash): they'd compete
+with macToys for the same shortcuts and the notch.
+
+## How it works
+
+- One SwiftPM package. Each tool is its own module (`ClipboardTool`, `NotchTool`, `PinTool`,
+  `TerminalTool`), so their internal names never collide. `MacToysKit` holds the `Tool` protocol
+  (start, stop, menu items, settings page), each tool's own defaults suite and shared permission
+  checks. The `macToys` target is the app: the menu bar icon, the Settings window and the main menu.
+- Shortcuts are Carbon hot keys, which need no permission. All four tools share one process, so each
+  hot key handler checks its own signature and passes the others on.
+- **Always on Top's live view** captures the part of the display around the window with every other
+  app left out, using ScreenCaptureKit. Capturing the window on its own would make macOS put a
+  recording badge where its traffic lights are. That capture is opaque, so the view is cut to the
+  window's corner radius, which is measured from the first frame.
+- **Glass Notch**'s now playing comes from [MediaRemoteAdapter](https://github.com/ungive/mediaremote-adapter),
+  since MediaRemote is restricted for apps on recent macOS. Calls come from Core Audio (which app is
+  using the microphone), Claude Code activity from the session transcripts in `~/.claude*/projects`,
+  and temperatures from the SMC, as macmon and Stats read them.
+- **Xcode Terminal** is [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) running your login
+  shell. It asks Xcode through Apple events which project each window shows.
+
+## Build from source
+
+```sh
+./build.sh                            # build.noindex/macToys.app
+./build.sh install                    # copy to /Applications and relaunch
+UNIVERSAL=1 ./build.sh                # Apple silicon and Intel
+Scripts/package.sh                    # dist/macToys-<version>.dmg, universal, for sharing
+swift Scripts/make-icons.swift        # redraw the app and tool icons
+swift Scripts/make-emoji.swift        # rebuild Resources/emoji.json from the latest Unicode data
+```
+
+Debug switches (environment variables), e.g.
+`open -g --env MACTOYS_TOOLS=pin --env GLASSPIN_TRACE=1 --stderr /tmp/mt.log /Applications/macToys.app`:
+
+| Variable | Effect |
+| --- | --- |
+| `MACTOYS_TOOLS=clipboard,notch,pin,terminal` | Starts only these tools; saved choices are untouched |
+| `MACTOYS_SETTINGS=general\|clipboard\|notch\|pin\|terminal` | Opens Settings on that page at launch |
+| `MACTOYS_NAVIGATE=<tool>`, `MACTOYS_CLICK=x,y`, `MACTOYS_TIMING=1` | Switch page, click Settings, or log timings, for testing Settings |
+| `MACTOYS_SCREENSHOT=1` | With `MACTOYS_SETTINGS`, brings Settings to the front, so screenshots show it active |
+| `MACTOYS_APPEARANCE=light\|dark` | Forces an appearance |
+| `GLASSCLIP_DEMO=1`, `GLASSCLIP_OPEN=1\|emoji` | Sample clipboard history; open the panel at launch |
+| `GLASSNOTCH_PIN=expanded`, `GLASSNOTCH_TAB=media\|clipboard\|agents\|screenshots`, `GLASSNOTCH_DEMO=1\|tour` | Freeze the notch open on a page; demo loops |
+| `GLASSPIN_PIN=<window id>`, `GLASSPIN_TRACE=1` | Pin a window at launch; log pins and capture |
+| `GLASSTERM_OPEN=1`, `GLASSTERM_TYPE="ls"`, `GLASSTERM_TRACE=1` | Open the terminal on Xcode at launch and type a command |
+
+## License
+
+MIT. Not affiliated with Apple, Microsoft or Anthropic. MediaRemoteAdapter is BSD 3-Clause
+(`Vendor/mediaremote-adapter/LICENSE`); SwiftTerm is MIT.
