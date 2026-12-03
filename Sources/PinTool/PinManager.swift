@@ -25,7 +25,17 @@ final class PinManager: ObservableObject {
             .store(in: &subscriptions)
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.publisher(for: NSWorkspace.didActivateApplicationNotification)
-            .sink { [weak self] _ in self?.tick() }
+            .sink { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                Trace.log("activated \(app?.localizedName ?? "?")")
+                self?.tick()
+            }
+            .store(in: &subscriptions)
+        workspace.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)
+            .sink { [weak self] _ in
+                Trace.log("switched Space")
+                self?.tick()
+            }
             .store(in: &subscriptions)
         workspace.publisher(for: NSWorkspace.didTerminateApplicationNotification)
             .sink { [weak self] note in

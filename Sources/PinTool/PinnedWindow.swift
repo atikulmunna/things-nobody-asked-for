@@ -41,6 +41,9 @@ final class PinnedWindow: Identifiable {
     private var hasFrame = false
     /// The window's corner radius, measured from the capture, in points.
     private var cornerRadius: CGFloat?
+    /// How far the drawn window sits inside its frame, in points (measured with the corners).
+    private var visibleInsets = NSEdgeInsetsZero
+    private var shapeMeasured = false
     private var cornerAttempts = 0
     private var isOnScreen = false
 
@@ -108,6 +111,7 @@ final class PinnedWindow: Identifiable {
         let radius = cornerRadius ?? Self.fallbackRadius
         // The live view always takes the window's own shape; the border follows the setting.
         mirrorView.cornerRadius = radius
+        mirrorView.contentInsets = visibleInsets
         let borderRadius = roundedCorners ? radius : 0
         borderView.style = BorderStyle(width: borderWidth, color: borderColor, topRadius: borderRadius, bottomRadius: borderRadius)
         layoutPanels()
@@ -120,6 +124,12 @@ final class PinnedWindow: Identifiable {
     /// another Space), whether it's the window you're using, and whether another app's window is
     /// on top of it.
     func update(_ info: WindowInfo?, focused: Bool, covered: Bool) {
+        if (info != nil) != isOnScreen {
+            Trace.log("\(displayName): \(info != nil ? "back on screen" : "left the screen (another Space, minimized or hidden)")")
+        }
+        if info != nil, focused != isFocused {
+            Trace.log("\(displayName): \(focused ? "focused" : "not focused")\(covered ? ", covered" : "")")
+        }
         isOnScreen = info != nil
         guard let info else {
             hidePanels()
@@ -169,7 +179,11 @@ final class PinnedWindow: Identifiable {
             mirrorPanel.setFrame(frame, display: false)
             mirrorView.placeImage()
         }
-        let borderFrame = frame.insetBy(dx: -borderWidth, dy: -borderWidth)
+        // Around what the window draws, which can sit a little inside its frame.
+        let drawn = CGRect(x: frame.minX + visibleInsets.left, y: frame.minY + visibleInsets.bottom,
+                           width: frame.width - visibleInsets.left - visibleInsets.right,
+                           height: frame.height - visibleInsets.top - visibleInsets.bottom)
+        let borderFrame = drawn.insetBy(dx: -borderWidth, dy: -borderWidth)
         if borderPanel.frame != borderFrame { borderPanel.setFrame(borderFrame, display: true) }
     }
 
@@ -251,28 +265,30 @@ final class PinnedWindow: Identifiable {
             hasFrame = true
             mirrorPanel.invalidateShadow()
         }
-        if cornerRadius == nil, cornerAttempts < 10, isOnScreen, frame.area.contains(bounds) {
+        if !shapeMeasured, cornerAttempts < 10, isOnScreen {
             cornerAttempts += 1
-            measureCorners(in: frame)
+            measureShape(in: frame)
         }
     }
 
-    /// Finds the window's corner radius in its first frame, from where its pixels stand out from the
-    /// capture's background in the margin around it.
-    private func measureCorners(in frame: WindowStream.Frame) {
+    /// Finds the window's drawn shape in its first frames: its corner radius, and how far it sits
+    /// inside its frame. In the capture, everything but the window is pure black.
+    private func measureShape(in frame: WindowStream.Frame) {
         let surface = frame.surface
         let scale = CGFloat(surface.width) / frame.area.width
         let window = CGRect(x: (bounds.minX - frame.area.minX) * scale, y: (bounds.minY - frame.area.minY) * scale,
                             width: bounds.width * scale, height: bounds.height * scale)
-        // The margin's top-left pixel is background, unless the window touches the display's edge.
-        let background = window.minX >= 2 && window.minY >= 2 ? surface.color(at: 0, 0) ?? (0, 0, 0) : (0, 0, 0)
-        guard let radius = surface.cornerRadius(in: window, background: background) else {
-            Trace.log("\(displayName): couldn't measure corners")
+        guard let shape = surface.visibleShape(in: window) else {
+            Trace.log("\(displayName): couldn't measure its shape")
             return
         }
-        // Anything rounder than this is a misreading (dark content right up to the edge).
-        cornerRadius = radius / scale > 40 ? Self.fallbackRadius : radius / scale
-        Trace.log("\(displayName): corners \(cornerRadius!) pt (background \(background))")
+        shapeMeasured = true
+        // More than this is a misreading (black content right up to the edge).
+        func points(_ pixels: CGFloat) -> CGFloat { pixels / scale <= 20 ? pixels / scale : 0 }
+        visibleInsets = NSEdgeInsets(top: points(shape.top), left: points(shape.left),
+                                     bottom: points(shape.bottom), right: points(shape.right))
+        if let radius = shape.radius, radius / scale <= 40 { cornerRadius = radius / scale }
+        Trace.log("\(displayName): corners \(cornerRadius.map { String(format: "%.1f", $0) } ?? "unknown") pt, drawn inset L\(visibleInsets.left) T\(visibleInsets.top) R\(visibleInsets.right) B\(visibleInsets.bottom) pt")
         restyle()
     }
 

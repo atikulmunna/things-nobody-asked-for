@@ -97,6 +97,10 @@ final class MirrorView: NSView {
     var cornerRadius: CGFloat = 16 {
         didSet { if cornerRadius != oldValue { needsLayout = true } }
     }
+    /// How far the drawn window sits inside its frame (the panel's bounds).
+    var contentInsets = NSEdgeInsetsZero {
+        didSet { needsLayout = true }
+    }
 
     private let imageLayer = CALayer()
     private let shapeMask = CAShapeLayer()
@@ -120,7 +124,11 @@ final class MirrorView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         shapeMask.frame = bounds
-        shapeMask.path = BorderView.roundedRect(bounds, top: cornerRadius, bottom: cornerRadius)
+        // The view isn't flipped: the top inset comes off maxY.
+        let drawn = CGRect(x: bounds.minX + contentInsets.left, y: bounds.minY + contentInsets.bottom,
+                           width: bounds.width - contentInsets.left - contentInsets.right,
+                           height: bounds.height - contentInsets.top - contentInsets.bottom)
+        shapeMask.path = BorderView.roundedRect(drawn, top: cornerRadius, bottom: cornerRadius)
         CATransaction.commit()
         placeImage()
         window?.invalidateShadow()

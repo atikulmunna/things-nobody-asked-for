@@ -212,41 +212,64 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
 }
 
 extension IOSurface {
-    /// Measures how round a window's top corners are. `rect` is the window, in pixels from the
-    /// surface's top left; `background` is the colour around it. Walking in from the top-left corner
-    /// along the diagonal, the first pixel that isn't background is where the corner's curve
-    /// crosses the diagonal: r(1 − 1/√2) in from each edge, so r = (that distance) × (2 + √2).
-    /// (macOS windows have the same radius at all four corners; the top is measured because title
-    /// bars are rarely pure black, while window content often is.)
-    func cornerRadius(in rect: CGRect, background: (red: UInt8, green: UInt8, blue: UInt8)) -> CGFloat? {
+    /// Where a window's drawn pixels are, in pixels, measured in a display capture in which
+    /// everything but the window is pure black.
+    struct VisibleShape {
+        /// How far the drawn window sits inside each edge of its frame: some apps' frames are a
+        /// little larger than what they draw.
+        var left: CGFloat, top: CGFloat, right: CGFloat, bottom: CGFloat
+        var radius: CGFloat?
+    }
+
+    /// `rect` is the window's frame, in pixels from the surface's top left. Any light at all counts
+    /// as window (the background is exactly black), so dark windows measure as well as light ones.
+    /// The corner radius comes from walking in from a corner along the diagonal: the first lit pixel
+    /// is where the curve crosses it, r(1 − 1/√2) in from each edge, so r = distance × (2 + √2). Dark
+    /// content can only make an edge or corner look further in, so the smallest reading is used. A
+    /// side with no black margin outside it (it touches the edge of the display) isn't measured.
+    func visibleShape(in rect: CGRect) -> VisibleShape? {
         guard pixelFormat == kCVPixelFormatType_32BGRA else { return nil }
         lock(options: .readOnly, seed: nil)
         defer { unlock(options: .readOnly, seed: nil) }
         let bytes = baseAddress.assumingMemoryBound(to: UInt8.self)
-        let rowBytes = bytesPerRow
-        let left = max(Int(rect.minX.rounded()), 0)
-        let top = max(Int(rect.minY.rounded()), 0)
-        let limit = min(Int(rect.width / 2), Int(rect.height / 2), width - left, height - top, 160)
-        guard limit > 4 else { return nil }
-        for step in 0..<limit {
-            let offset = (top + step) * rowBytes + (left + step) * 4
-            let difference = max(abs(Int(bytes[offset + 2]) - Int(background.red)),
-                                 abs(Int(bytes[offset + 1]) - Int(background.green)),
-                                 abs(Int(bytes[offset]) - Int(background.blue)))
-            if difference > 20 {
-                return step == 0 ? 0 : (CGFloat(step) + 0.25) * (2 + 2.0.squareRoot())
-            }
-        }
-        return nil
-    }
+        let rowBytes = bytesPerRow, w = width, h = height
+        let left = Int(rect.minX.rounded()), top = Int(rect.minY.rounded())
+        let right = Int(rect.maxX.rounded()) - 1, bottom = Int(rect.maxY.rounded()) - 1
+        guard right - left > 40, bottom - top > 40 else { return nil }
 
-    /// The colour of one pixel (x, y from the top left).
-    func color(at x: Int, _ y: Int) -> (red: UInt8, green: UInt8, blue: UInt8)? {
-        guard pixelFormat == kCVPixelFormatType_32BGRA, x >= 0, y >= 0, x < width, y < height else { return nil }
-        lock(options: .readOnly, seed: nil)
-        defer { unlock(options: .readOnly, seed: nil) }
-        let bytes = baseAddress.assumingMemoryBound(to: UInt8.self)
-        let offset = y * bytesPerRow + x * 4
-        return (bytes[offset + 2], bytes[offset + 1], bytes[offset])
+        func lit(_ x: Int, _ y: Int) -> Bool? {
+            guard x >= 0, y >= 0, x < w, y < h else { return nil }
+            let offset = y * rowBytes + x * 4
+            return max(bytes[offset], bytes[offset + 1], bytes[offset + 2]) > 6
+        }
+        let limit = min((right - left) / 4, (bottom - top) / 4, 80)
+        func scan(from start: (Int, Int), step: (Int, Int)) -> Int? {
+            for i in 0..<limit {
+                guard let on = lit(start.0 + step.0 * i, start.1 + step.1 * i) else { return nil }
+                if on { return i }
+            }
+            return nil
+        }
+        let open = (left: left >= 2, top: top >= 2, right: right <= w - 3, bottom: bottom <= h - 3)
+        let xs = [0.3, 0.5, 0.7].map { left + Int(Double(right - left) * $0) }
+        let ys = [0.3, 0.5, 0.7].map { top + Int(Double(bottom - top) * $0) }
+        func inset(_ starts: [(Int, Int)], _ step: (Int, Int)) -> Int {
+            starts.compactMap { scan(from: $0, step: step) }.min() ?? 0
+        }
+        let l = open.left ? inset(ys.map { (left, $0) }, (1, 0)) : 0
+        let r = open.right ? inset(ys.map { (right, $0) }, (-1, 0)) : 0
+        let t = open.top ? inset(xs.map { ($0, top) }, (0, 1)) : 0
+        let b = open.bottom ? inset(xs.map { ($0, bottom) }, (0, -1)) : 0
+        let corners: [((Int, Int), (Int, Int), Bool)] = [
+            ((left + l, top + t), (1, 1), open.left && open.top),
+            ((right - r, top + t), (-1, 1), open.right && open.top),
+            ((left + l, bottom - b), (1, -1), open.left && open.bottom),
+            ((right - r, bottom - b), (-1, -1), open.right && open.bottom),
+        ]
+        let radii = corners.compactMap { start, step, measurable -> CGFloat? in
+            guard measurable, let distance = scan(from: start, step: step) else { return nil }
+            return (CGFloat(distance) + 0.25) * (2 + 2.0.squareRoot())
+        }
+        return VisibleShape(left: CGFloat(l), top: CGFloat(t), right: CGFloat(r), bottom: CGFloat(b), radius: radii.min())
     }
 }
