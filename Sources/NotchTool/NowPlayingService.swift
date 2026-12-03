@@ -58,6 +58,12 @@ final class NowPlayingService: ObservableObject {
     private var skipTimeout: Task<Void, Never>?
     private var muteTimer: Timer?
     private var lastPreviousPress: Date?
+    /// Asking the adapter for the full state while a playing track's length is unknown.
+    private var durationFetch: Task<Void, Never>?
+    private var durationFetchTrack: String?
+    /// Tracks already paused and resumed once to make the player publish its position.
+    private var nudgedTracks: Set<String> = []
+    private var lastUserToggle: Date?
     private var silentChecks = 0
     /// Apps heard producing sound this session; others are not judged muted (see AudioOutputProbe).
     private var heardApps: Set<String> = []
@@ -83,6 +89,8 @@ final class NowPlayingService: ObservableObject {
 
     func stop() {
         stopped = true
+        durationFetch?.cancel()
+        durationFetch = nil
         process?.terminate()
         process = nil
     }
@@ -171,6 +179,120 @@ final class NowPlayingService: ObservableObject {
         }
         if info.bundleID != previousBundle { updateSource(info.bundleID) }
         updateActivity()
+        fetchDurationIfMissing()
+    }
+
+    /// Some players (browsers especially) announce a new track before they know its length, and
+    /// send the length again only when playback pauses, so the seek bar stayed empty until then.
+    /// While a track's length is unknown, ask the adapter for the full state a few times.
+    private func fetchDurationIfMissing() {
+        let track = "\(info.bundleID ?? "")|\(info.title)"
+        guard info.hasContent, info.duration <= 0 else {
+            durationFetch?.cancel()
+            durationFetch = nil
+            durationFetchTrack = nil
+            return
+        }
+        guard durationFetchTrack != track else { return }
+        durationFetch?.cancel()
+        durationFetchTrack = track
+        durationFetch = Task { @MainActor [weak self] in
+            // Waits between attempts: about 0.3, 1, 2.5, 5 and 10 seconds after the track appeared.
+            for (attempt, wait) in [0.3, 0.7, 1.5, 2.5, 5.0].enumerated() {
+                try? await Task.sleep(for: .seconds(wait))
+                guard let self, !Task.isCancelled else { return }
+                guard let fetched = await self.fetchState(), !Task.isCancelled else { continue }
+                // Stop if the track changed meanwhile, or the stream sent the length itself.
+                guard "\(self.info.bundleID ?? "")|\(self.info.title)" == track, self.info.duration <= 0 else { return }
+                guard fetched.title == self.info.title, fetched.duration > 0 else {
+                    // Firefox publishes a video's length and position only once its play/pause state
+                    // changes, so pause and resume it once, as pausing by hand would.
+                    if attempt == 1, Prefs.shared.nudgeFirefox, fetched.playing, fetched.title == self.info.title,
+                       Self.publishesPositionLate(self.info.bundleID), !self.nudgedTracks.contains(track),
+                       self.lastUserToggle.map({ Date().timeIntervalSince($0) > 3 }) ?? true {
+                        if self.nudgedTracks.count > 200 { self.nudgedTracks.removeAll() }
+                        self.nudgedTracks.insert(track)
+                        await self.nudgePlayback(title: fetched.title)
+                    }
+                    continue
+                }
+                if ProcessInfo.processInfo.environment["GLASSNOTCH_TRACE"] != nil {
+                    FileHandle.standardError.write(Data("GlassNotch: length of \"\(fetched.title)\" fetched: \(fetched.duration) s\n".utf8))
+                }
+                var next = self.info
+                next.duration = fetched.duration
+                next.elapsed = fetched.elapsed
+                next.timestamp = fetched.timestamp
+                next.rate = fetched.rate
+                self.info = next
+                return
+            }
+        }
+    }
+
+    /// Gecko browsers (Firefox, Zen, LibreWolf) leave out a video's length and position until its
+    /// play/pause state changes.
+    private static func publishesPositionLate(_ bundleID: String?) -> Bool {
+        guard let id = bundleID?.lowercased() else { return false }
+        return id.hasPrefix("org.mozilla.") || id.hasPrefix("app.zen-browser.") || id.contains("librewolf")
+    }
+
+    /// Pauses and resumes straight away (about 0.15 s), then makes sure the track plays again.
+    private func nudgePlayback(title: String) async {
+        if ProcessInfo.processInfo.environment["GLASSNOTCH_TRACE"] != nil {
+            FileHandle.standardError.write(Data("GlassNotch: pausing and resuming \"\(title)\" so the player publishes its length\n".utf8))
+        }
+        await runAndWait("send", "1")   // kMRAPause
+        try? await Task.sleep(for: .milliseconds(150))
+        await runAndWait("send", "0")   // kMRAPlay
+        try? await Task.sleep(for: .milliseconds(800))
+        if let state = await fetchState(), state.title == title, !state.playing {
+            await runAndWait("send", "0")
+        }
+    }
+
+    /// Like `run`, but returns once the adapter has sent the command.
+    private func runAndWait(_ args: String...) async {
+        guard let script = scriptURL, let framework = frameworkURL else { return }
+        let perl = self.perl
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = perl
+                process.arguments = [script.path, framework.path] + args
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                if (try? process.run()) != nil { process.waitUntilExit() }
+                continuation.resume()
+            }
+        }
+    }
+
+    /// The adapter's full now-playing state, read once ("get").
+    private func fetchState() async -> NowPlayingInfo? {
+        guard let script = scriptURL, let framework = frameworkURL else { return nil }
+        let perl = self.perl
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let process = Process()
+                process.executableURL = perl
+                process.arguments = [script.path, framework.path, "get", "--micros"]
+                let pipe = Pipe()
+                process.standardOutput = pipe
+                process.standardError = FileHandle.nullDevice
+                do { try process.run() } catch {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                guard let state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: AdapterParser.info(from: state))
+            }
+        }
     }
 
     private func updateSource(_ bundleID: String?) {
@@ -242,6 +364,7 @@ final class NowPlayingService: ObservableObject {
 
     func togglePlayPause() {
         let now = Date()
+        lastUserToggle = now
         info.elapsed = info.elapsed(at: now)
         info.timestamp = now
         info.playing.toggle()
@@ -267,6 +390,18 @@ final class NowPlayingService: ObservableObject {
         } else {
             lastPreviousPress = now
             seek(to: 0)
+        }
+    }
+
+    /// Jumps back or ahead by `seconds` (the ⟲15 and 15⟳ buttons). Without a known position (Firefox
+    /// reports none until its playback state changes), a jump from our guess would land anywhere, so
+    /// the player's own skip back/ahead command is sent instead (kMRASkipBackward/Forward).
+    func skip(by seconds: Double) {
+        guard info.hasContent else { return }
+        if info.duration > 0 {
+            seek(to: info.elapsed(at: Date()) + seconds)
+        } else {
+            run("send", seconds < 0 ? "18" : "17")
         }
     }
 
@@ -357,6 +492,7 @@ struct AdapterUpdate {
 
 /// Splits the adapter's JSON-lines output, merges diffs into a full state and decodes artwork.
 final class AdapterParser: @unchecked Sendable {
+    private static let dropDuration = ProcessInfo.processInfo.environment["GLASSNOTCH_DROP_DURATION"] != nil
     private var buffer = Data()
     private var state: [String: Any] = [:]
 
@@ -390,6 +526,9 @@ final class AdapterParser: @unchecked Sendable {
             changed = true
         }
         guard changed else { return nil }
+        // Debug aid (`GLASSNOTCH_DROP_DURATION=1`): act like a player that never streams the
+        // track's length, to test fetching it.
+        if Self.dropDuration { state.removeValue(forKey: "durationMicros") }
 
         var update = AdapterUpdate(info: makeInfo(), artwork: .unchanged,
                                    durationKnown: state["durationMicros"] is NSNumber,
@@ -407,6 +546,11 @@ final class AdapterParser: @unchecked Sendable {
     }
 
     private func makeInfo() -> NowPlayingInfo {
+        Self.info(from: state)
+    }
+
+    /// Decodes the adapter's state (a streamed state, or the output of "get").
+    static func info(from state: [String: Any]) -> NowPlayingInfo {
         func number(_ key: String) -> Double? { (state[key] as? NSNumber)?.doubleValue }
         var info = NowPlayingInfo()
         info.title = state["title"] as? String ?? ""

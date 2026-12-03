@@ -215,6 +215,14 @@ struct NotchSettingsView: View {
             }
 
             Section {
+                Toggle("Pause and resume Firefox once to show its seek bar", isOn: $prefs.nudgeFirefox)
+            } header: {
+                Text("Now playing")
+            } footer: {
+                Text("Firefox doesn’t share a video’s length and position until it’s paused or resumed, so the seek bar stays empty at first. With this on, Glass Notch pauses and resumes it once (about 0.15 s) when a video starts. Also applies to Zen and LibreWolf.")
+            }
+
+            Section {
                 Toggle("Stats widget on the desktop", isOn: $prefs.showStatsWidget)
                 Toggle("Move desktop icons out of its way", isOn: $prefs.keepIconsClear)
                     .disabled(!prefs.showStatsWidget)

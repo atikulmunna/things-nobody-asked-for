@@ -56,7 +56,12 @@ Liquid Glass that springs out of the hardware notch when you hover it. Three loo
 (lensing glass over frost), Frosted and Clear.
 
 - **Now playing** for any app, browsers included: artwork, controls and a seek bar that flows like a
-  sound wave while music plays. While audio plays, the closed notch shows the artwork and an equalizer.
+  sound wave while music plays. Click the cover to play or pause (a Liquid Glass button shows on it),
+  ⟲15 and 15⟳ jump 15 seconds, and the app badge on the cover opens the player. While audio plays,
+  the closed notch shows the artwork and an equalizer.
+- Firefox shares a video's length only after it's paused or resumed, so Glass Notch pauses and
+  resumes it once when a video starts (about 0.15 s) and the seek bar shows right away. Settings ›
+  Glass Notch turns this off.
 - **Calls** in WhatsApp, FaceTime, Zoom, Teams, Slack, Discord, Telegram, Meet and others: the app's
   icon and a call timer in the notch, plus mute and end call.
 - **Clipboard**: recent text, images and files as glass cards. Click one to paste it where you're typing.
@@ -124,7 +129,7 @@ numbers to Glass Notch. No credentials are read.
 
 ## Install
 
-Download `macToys-1.0.0.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.0),
+Download `macToys-1.0.1.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.1),
 open it and drag macToys into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then
@@ -188,6 +193,7 @@ Debug switches (environment variables), e.g.
 | `MACTOYS_APPEARANCE=light\|dark` | Forces an appearance |
 | `GLASSCLIP_DEMO=1`, `GLASSCLIP_OPEN=1\|emoji` | Sample clipboard history; open the panel at launch |
 | `GLASSNOTCH_PIN=expanded`, `GLASSNOTCH_TAB=media\|clipboard\|agents\|screenshots`, `GLASSNOTCH_DEMO=1\|tour` | Freeze the notch open on a page; demo loops |
+| `GLASSNOTCH_DROP_DURATION=1`, `GLASSNOTCH_SHOW_ACTIONS=1` | Act like a player that never streams its length; show the cover's play/pause without hovering |
 | `GLASSPIN_PIN=<window id>`, `GLASSPIN_TRACE=1` | Pin a window at launch; log pins and capture |
 | `GLASSTERM_OPEN=1`, `GLASSTERM_TYPE="ls"`, `GLASSTERM_TRACE=1` | Open the terminal on Xcode at launch and type a command |
 

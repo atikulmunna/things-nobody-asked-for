@@ -78,12 +78,17 @@ struct ExpandedView: View {
         case .media:
             let info = nowPlaying.info
             HStack(spacing: 0) {
+                // Play/pause is on the cover; the middle pair jumps 15 seconds.
                 IconButton(symbol: "backward.fill", pointSize: 13, box: 30, bounceOnTap: true,
                            action: nowPlaying.previousTrack)
-                IconButton(symbol: info.playing ? "pause.fill" : "play.fill", pointSize: 18.5, box: 34,
-                           action: nowPlaying.togglePlayPause)
+                    .help("Previous")
+                IconButton(symbol: "gobackward.15", pointSize: 14.5, box: 30, bounceOnTap: true) { nowPlaying.skip(by: -15) }
+                    .help("Back 15 seconds")
+                IconButton(symbol: "goforward.15", pointSize: 14.5, box: 30, bounceOnTap: true) { nowPlaying.skip(by: 15) }
+                    .help("Ahead 15 seconds")
                 IconButton(symbol: "forward.fill", pointSize: 13, box: 30, bounceOnTap: true,
                            action: nowPlaying.nextTrack)
+                    .help("Next")
             }
             .disabled(!info.hasContent)
             .opacity(info.hasContent ? 1 : 0.4)

@@ -8,14 +8,39 @@ struct MediaPage: View {
     let namespace: Namespace.ID
 
     private let artworkSize: CGFloat = 52
+    @State private var coverHovering = false
+    /// Debug aid (`GLASSNOTCH_SHOW_ACTIONS=1`): show the cover's play/pause without hovering.
+    private static let alwaysShowCoverButton = ProcessInfo.processInfo.environment["GLASSNOTCH_SHOW_ACTIONS"] != nil
 
     var body: some View {
         let info = nowPlaying.info
         HStack(spacing: 12) {
-            Button(action: nowPlaying.openSourceApp) {
+            // The cover plays and pauses; the player's badge in its corner opens the player.
+            Button(action: nowPlaying.togglePlayPause) {
                 ArtworkView(image: nowPlaying.artwork, size: artworkSize, cornerRadius: 13,
                             animatedFallback: info.hasContent, playing: info.playing)
                     .matchedGeometryEffect(id: "artwork", in: namespace)
+                    .overlay {
+                        // Liquid Glass play/pause: always there while paused, on hover while playing.
+                        if info.hasContent && (coverHovering || !info.playing || Self.alwaysShowCoverButton) {
+                            Image(systemName: info.playing ? "pause.fill" : "play.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.35), radius: 1.5, y: 0.5)
+                                .contentTransition(.symbolEffect(.replace))
+                                .offset(x: info.playing ? 0 : 1)
+                                .frame(width: 28, height: 28)
+                                .background {
+                                    // A water drop on the cover: just the Waterdrop lens, no frost, so
+                                    // the cover (and its animation) shows through, bent at the edges.
+                                    ShapedGlass(shape: Circle(), frostInset: nil)
+                                        .environment(\.glassLook, GlassLook(style: .waterdrop, frost: 0))
+                                }
+                                .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        }
+                    }
+                    .animation(.spring(response: 0.3, dampingFraction: 0.75), value: coverHovering)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.75), value: info.playing)
                     .overlay(alignment: .topLeading) {
                         if nowPlaying.isMuted {
                             MuteBadge(size: 18)
@@ -25,17 +50,24 @@ struct MediaPage: View {
                     }
                     .animation(.spring(response: 0.35, dampingFraction: 0.7), value: nowPlaying.isMuted)
                     .scaleEffect(nowPlaying.isSkipping ? 0.9 : 1)
-                    .overlay(alignment: .bottomTrailing) {
-                        if let icon = nowPlaying.sourceIcon {
-                            Image(nsImage: icon)
-                                .resizable()
-                                .frame(width: 18, height: 18)
-                                .offset(x: 5, y: 5)
-                        }
-                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
             }
             .buttonStyle(.plain)
-            .help(nowPlaying.sourceName.map { "Open \($0)" } ?? "")
+            .disabled(!info.hasContent)
+            .trackHover($coverHovering)
+            .help(info.playing ? "Pause" : "Play")
+            .overlay(alignment: .bottomTrailing) {
+                if let icon = nowPlaying.sourceIcon {
+                    Button(action: nowPlaying.openSourceApp) {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: 5, y: 5)
+                    .help(nowPlaying.sourceName.map { "Open \($0)" } ?? "")
+                }
+            }
 
             VStack(alignment: .leading, spacing: 0) {
                 // Skipping dims and nudges the title at once; the next title pushes in from the

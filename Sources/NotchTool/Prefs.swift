@@ -38,6 +38,7 @@ final class Prefs: ObservableObject {
         static let hoverDelay = "hoverDelay"
         static let statsWidget = "showStatsWidget"
         static let keepIconsClear = "keepDesktopIconsClear"
+        static let nudgeFirefox = "nudgeFirefoxForSeekBar"
     }
 
     @Published var glassStyle: GlassStyle { didSet { defaults.set(glassStyle.rawValue, forKey: Key.glassStyle) } }
@@ -59,6 +60,11 @@ final class Prefs: ObservableObject {
     @Published var keepIconsClear: Bool {
         didSet { defaults.set(keepIconsClear, forKey: Key.keepIconsClear) }
     }
+    /// Firefox publishes a video's length and position only after its play/pause state changes:
+    /// pause and resume it once when a track starts, so the seek bar shows right away.
+    @Published var nudgeFirefox: Bool {
+        didSet { defaults.set(nudgeFirefox, forKey: Key.nudgeFirefox) }
+    }
 
     private init() {
         defaults.register(defaults: [
@@ -73,6 +79,7 @@ final class Prefs: ObservableObject {
             Key.hoverDelay: 0.12,
             Key.statsWidget: true,
             Key.keepIconsClear: true,
+            Key.nudgeFirefox: true,
         ])
         glassStyle = GlassStyle(rawValue: defaults.string(forKey: Key.glassStyle) ?? "") ?? .waterdrop
         frost = defaults.double(forKey: Key.frost)
@@ -85,5 +92,6 @@ final class Prefs: ObservableObject {
         hoverDelay = defaults.double(forKey: Key.hoverDelay)
         showStatsWidget = defaults.bool(forKey: Key.statsWidget)
         keepIconsClear = defaults.bool(forKey: Key.keepIconsClear)
+        nudgeFirefox = defaults.bool(forKey: Key.nudgeFirefox)
     }
 }
