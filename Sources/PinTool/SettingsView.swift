@@ -50,7 +50,10 @@ struct SettingsView: View {
             }
 
             Section {
+                Toggle("Show pinned windows on every Space, over full-screen apps too", isOn: $prefs.followSpaces)
                 Toggle("Play a sound when pinning and unpinning", isOn: $prefs.playSounds)
+            } footer: {
+                Text("A window belongs to one Space. With this on, when you switch to another desktop or a full-screen app, the pinned window’s live view comes with you and stays on top. Click it to go back to the real window. Some apps pause redrawing windows you can’t see, such as a video in a browser.")
             }
 
             if accessibility && screenRecording { permissions }

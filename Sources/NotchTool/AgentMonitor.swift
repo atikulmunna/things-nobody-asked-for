@@ -90,8 +90,13 @@ final class AgentMonitor: ObservableObject {
     private var timer: Timer?
     private var scanning = false
     private var completionTask: Task<Void, Never>?
+    private var events: FSEventStreamRef?
+    private var watchedRoots: [String] = []
+    /// Folders that changed while a scan was running (nil inside: scan everything).
+    private var pending: Set<String>?? = .none
 
     func start() {
+        watch()
         schedule()
         refresh()
     }
@@ -99,27 +104,82 @@ final class AgentMonitor: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
+        unwatch()
     }
 
+    /// File-system events start a scan when a transcript changes (see `watch`). This timer only
+    /// catches what they can't: a session going idle after quiet minutes, a new ~/.claude* folder.
     private func schedule() {
         timer?.invalidate()
-        let timer = Timer(timeInterval: fastMode ? 1 : 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+        let timer = Timer(timeInterval: fastMode ? 5 : 15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.watch()
+                self?.refresh()
+            }
         }
+        timer.tolerance = 2
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
 
-    func refresh() {
-        guard !scanning else { return }
+    /// Full scan, or with `changed`, just those folders.
+    func refresh(changed: Set<String>? = nil) {
+        guard !scanning else {
+            // Remember what changed meanwhile and scan it right after.
+            switch pending {
+            case .none: pending = .some(changed)
+            case .some(let earlier?): pending = .some(changed.map { earlier.union($0) })
+            case .some(nil): break
+            }
+            return
+        }
         scanning = true
         let scanner = self.scanner
         queue.async { [weak self] in
-            let result = scanner.scan()
+            let result = scanner.scan(changed: changed)
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.apply(result) }
+                MainActor.assumeIsolated {
+                    self?.apply(result)
+                    if let self, case .some(let next) = self.pending {
+                        self.pending = .none
+                        self.refresh(changed: next)
+                    }
+                }
             }
         }
+    }
+
+    /// Listens for changes under the transcript folders, a second at a time.
+    private func watch() {
+        let roots = TranscriptScanner.rootPaths()
+        guard roots != watchedRoots else { return }
+        unwatch()
+        watchedRoots = roots
+        guard !roots.isEmpty else { return }
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
+                                           retain: nil, release: nil, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, count, paths, _, _ in
+            guard let info else { return }
+            let monitor = Unmanaged<AgentMonitor>.fromOpaque(info).takeUnretainedValue()
+            let changed = Set((Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as? [String] ?? []).prefix(count))
+            MainActor.assumeIsolated { monitor.refresh(changed: changed) }
+        }
+        guard let stream = FSEventStreamCreate(nil, callback, &context, roots as CFArray,
+                                               FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 1.0,
+                                               FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes)) else { return }
+        FSEventStreamSetDispatchQueue(stream, .main)
+        FSEventStreamStart(stream)
+        events = stream
+    }
+
+    private func unwatch() {
+        if let events {
+            FSEventStreamStop(events)
+            FSEventStreamInvalidate(events)
+            FSEventStreamRelease(events)
+        }
+        events = nil
+        watchedRoots = []
     }
 
     private func apply(_ result: [AgentSession]) {
@@ -158,30 +218,57 @@ final class TranscriptScanner: @unchecked Sendable {
     private var states: [URL: FileState] = [:]
     private let window: TimeInterval = 20 * 60
 
-    func scan() -> [AgentSession] {
+    private struct Listed {
+        var url: URL
+        var modified: Date
+        var size: Int
+    }
+    /// Transcripts per project folder (resolved path), kept between scans.
+    private var listing: [String: [Listed]] = [:]
+    private var roots: [String] = []
+
+    /// The `~/.claude*/projects` folders, resolved.
+    static func rootPaths() -> [String] {
         let fm = FileManager.default
-        let now = Date()
         let home = fm.homeDirectoryForCurrentUser
-        let roots = ((try? fm.contentsOfDirectory(at: home, includingPropertiesForKeys: nil)) ?? [])
+        return ((try? fm.contentsOfDirectory(at: home, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.lastPathComponent.hasPrefix(".claude") }
-            .map { $0.appendingPathComponent("projects").resolvingSymlinksInPath() }
+            .map { $0.appendingPathComponent("projects").resolvingSymlinksInPath().path }
+            .filter { fm.fileExists(atPath: $0) }
+            .sorted()
+    }
+
+    /// Reads what changed. `changed` holds folders reported by file-system events: only those are
+    /// listed again. nil (or a folder that isn't a known project, like a new one) lists everything.
+    func scan(changed: Set<String>? = nil) -> [AgentSession] {
+        let now = Date()
+        var full = changed == nil || listing.isEmpty
+        if !full, let changed {
+            for path in changed {
+                guard let project = projectFolder(containing: path) else { full = true; break }
+                listing[project] = list(project)
+            }
+        }
+        if full {
+            roots = Self.rootPaths()
+            listing = [:]
+            let fm = FileManager.default
+            for root in roots {
+                guard let projects = try? fm.contentsOfDirectory(atPath: root) else { continue }
+                for name in projects {
+                    let project = URL(fileURLWithPath: root).appendingPathComponent(name).resolvingSymlinksInPath().path
+                    listing[project] = list(project)
+                }
+            }
+        }
 
         // Newest transcript per session id (config folders can link to the same files).
         var newest: [String: (url: URL, modified: Date, size: Int)] = [:]
-        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
-        for root in roots {
-            guard let projects = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { continue }
-            for project in projects {
-                guard let files = try? fm.contentsOfDirectory(at: project.resolvingSymlinksInPath(),
-                                                              includingPropertiesForKeys: Array(keys)) else { continue }
-                for file in files where file.pathExtension == "jsonl" {
-                    guard let values = try? file.resourceValues(forKeys: keys),
-                          let modified = values.contentModificationDate,
-                          now.timeIntervalSince(modified) < window else { continue }
-                    let id = file.deletingPathExtension().lastPathComponent
-                    if let existing = newest[id], existing.modified >= modified { continue }
-                    newest[id] = (file, modified, values.fileSize ?? 0)
-                }
+        for files in listing.values {
+            for file in files where now.timeIntervalSince(file.modified) < window {
+                let id = file.url.deletingPathExtension().lastPathComponent
+                if let existing = newest[id], existing.modified >= file.modified { continue }
+                newest[id] = (file.url, file.modified, file.size)
             }
         }
 
@@ -205,6 +292,30 @@ final class TranscriptScanner: @unchecked Sendable {
             if a.isWorking != b.isWorking { return a.isWorking }
             return a.updated > b.updated
         }
+    }
+
+    private func list(_ project: String) -> [Listed] {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: project, isDirectory: true),
+                                                                        includingPropertiesForKeys: Array(keys)) else { return [] }
+        return files.compactMap { file in
+            guard file.pathExtension == "jsonl", let values = try? file.resourceValues(forKeys: keys),
+                  let modified = values.contentModificationDate else { return nil }
+            return Listed(url: file, modified: modified, size: values.fileSize ?? 0)
+        }
+    }
+
+    /// The project folder an event path is in (the path itself, or a folder inside it), or nil for a
+    /// root or a folder not seen before.
+    private func projectFolder(containing path: String) -> String? {
+        let path = path.hasSuffix("/") ? String(path.dropLast()) : path
+        if listing[path] != nil { return path }
+        for root in roots where path.hasPrefix(root + "/") {
+            let first = path.dropFirst(root.count + 1).split(separator: "/").first.map(String.init) ?? ""
+            let project = root + "/" + first
+            return listing[project] != nil ? project : nil
+        }
+        return nil
     }
 
     private func session(id: String, state: FileState, now: Date) -> AgentSession {

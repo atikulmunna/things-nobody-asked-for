@@ -87,6 +87,8 @@ unpin it. Pin as many as you like.
 - macOS doesn't let one app lift another app's window above the rest. So while you work in other
   apps, macToys covers the pinned window with a live view of it. **Click** it to use the real window,
   **scroll** it without clicking, or **drag** its title bar to move it.
+- **On every Space, over full-screen apps too**: switch Spaces or go into a full-screen app and the
+  pinned window comes with you. Click it to go back to it. Settings can turn this off.
 - A sound on pin and unpin (can be turned off). Pinned windows are listed in the menu; click one to unpin it.
 
 <br clear="right">
@@ -129,7 +131,7 @@ numbers to Glass Notch. No credentials are read.
 
 ## Install
 
-Download `macToys-1.0.2.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.2),
+Download `macToys-1.0.3.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.3),
 open it and drag macToys into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then
@@ -162,7 +164,9 @@ with macToys for the same shortcuts and the notch.
 - **Always on Top's live view** captures the part of the display around the window with every other
   app left out, using ScreenCaptureKit. Capturing the window on its own would make macOS put a
   recording badge where its traffic lights are. That capture is opaque, so the view is cut to the
-  window's corner radius, which is measured from the first frame.
+  window's shape (edges and corner radius), measured from the first frame. ScreenCaptureKit sees
+  nothing on other Spaces, so while the window is on another Space the view is fed by the older
+  `CGWindowListCreateImage`, 12 times a second.
 - **Glass Notch**'s now playing comes from [MediaRemoteAdapter](https://github.com/ungive/mediaremote-adapter),
   since MediaRemote is restricted for apps on recent macOS. Calls come from Core Audio (which app is
   using the microphone), Claude Code activity from the session transcripts in `~/.claude*/projects`,

@@ -57,17 +57,58 @@ final class CallMonitor: ObservableObject {
             return
         }
         guard #available(macOS 14.2, *) else { return }
+        // Core Audio says at once when the default microphone starts or stops being used; a check
+        // every 5 seconds also catches apps using another microphone, and every second during a call.
+        var address = Self.address(kAudioHardwarePropertyDefaultInputDevice)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, defaultInputListener)
+        attachToDefaultInput()
         poll()
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.poll() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
     }
 
     /// Never leave the microphone muted behind.
     func stop() {
         if mutedByUs { setMuted(false) }
+        timer?.invalidate()
+        timer = nil
+        guard fakeCall == nil else { return }
+        var address = Self.address(kAudioHardwarePropertyDefaultInputDevice)
+        AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main, defaultInputListener)
+        if let inputDevice {
+            var running = Self.address(kAudioDevicePropertyDeviceIsRunningSomewhere)
+            AudioObjectRemovePropertyListenerBlock(inputDevice, &running, .main, inputListener)
+        }
+        inputDevice = nil
+    }
+
+    private var inputDevice: AudioObjectID?
+    private lazy var inputListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.poll() }
+    }
+    private lazy var defaultInputListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.attachToDefaultInput() }
+    }
+
+    private func attachToDefaultInput() {
+        let device = Self.defaultInputDevice()
+        guard device != inputDevice else { return }
+        var running = Self.address(kAudioDevicePropertyDeviceIsRunningSomewhere)
+        if let inputDevice { AudioObjectRemovePropertyListenerBlock(inputDevice, &running, .main, inputListener) }
+        inputDevice = device
+        if let device { AudioObjectAddPropertyListenerBlock(device, &running, .main, inputListener) }
+        poll()
+    }
+
+    /// Every second during a call (for the end and the mute state), every 5 seconds otherwise.
+    private func schedulePolling() {
+        let interval: TimeInterval = call != nil ? 1 : 5
+        guard timer?.timeInterval != interval else { return }
+        timer?.invalidate()
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.poll() }
+        }
+        timer.tolerance = interval * 0.2
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
     // MARK: Detection
@@ -102,12 +143,14 @@ final class CallMonitor: ObservableObject {
             let muted = Self.isMuted(device)
             if muted != isMicMuted { isMicMuted = muted }
         }
+        schedulePolling()
     }
 
     private func callEnded() {
         if mutedByUs { setMuted(false) }
         call = nil
         icon = nil
+        schedulePolling()
     }
 
     /// Maps a microphone user (possibly a helper such as "com.google.Chrome.helper" or Safari's

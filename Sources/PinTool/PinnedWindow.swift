@@ -44,6 +44,17 @@ final class PinnedWindow: Identifiable {
     /// How far the drawn window sits inside its frame, in points (measured with the corners).
     private var visibleInsets = NSEdgeInsetsZero
     private var shapeMeasured = false
+    private var loggedNoPicture = false
+    /// Show the live view on whatever Space you're on while the window is on another one.
+    private var followsSpaces = true
+    /// The window is on another Space and its live view is here, fed by LegacyCapture.
+    private var isFollowing = false
+    private var followTimer: Timer?
+    private var followPictureShown = false
+    private var legacyCaptureBusy = false
+    private let legacyQueue = DispatchQueue(label: "io.github.atikulmunna.mactoys.pin.away", qos: .userInitiated)
+    /// Whether the window is minimized or its app hidden (checked at most once a second).
+    private var parkedCheck: (time: CFTimeInterval, parked: Bool)?
     private var cornerAttempts = 0
     private var isOnScreen = false
 
@@ -99,11 +110,21 @@ final class PinnedWindow: Identifiable {
 
     // MARK: Style
 
-    func applyStyle(width: CGFloat, color: NSColor, rounded: Bool, visible: Bool) {
+    func applyStyle(width: CGFloat, color: NSColor, rounded: Bool, visible: Bool, followSpaces: Bool) {
         borderWidth = width
         borderColor = color
         roundedCorners = rounded
         showsBorder = visible
+        if followSpaces != followsSpaces || mirrorPanel.collectionBehavior.contains(.canJoinAllSpaces) != followSpaces {
+            followsSpaces = followSpaces
+            // On every Space (full-screen ones included), so the live view can come with you.
+            let behavior: NSWindow.CollectionBehavior = followSpaces
+                ? [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+                : [.fullScreenAuxiliary, .ignoresCycle]
+            mirrorPanel.collectionBehavior = behavior
+            borderPanel.collectionBehavior = behavior
+            if !followSpaces { stopFollowing() }
+        }
         restyle()
     }
 
@@ -131,7 +152,20 @@ final class PinnedWindow: Identifiable {
             Trace.log("\(displayName): \(focused ? "focused" : "not focused")\(covered ? ", covered" : "")")
         }
         isOnScreen = info != nil
+        if info != nil {
+            parkedCheck = nil
+            if isFollowing {
+                stopFollowing()
+                setMirror(false)
+            }
+        }
         guard let info else {
+            // Its last picture may be black (taken as a Space switch slid it away): show the live
+            // view again only once a fresh one arrives.
+            if hasFrame {
+                hasFrame = false
+                setMirror(false)
+            }
             hidePanels()
             return
         }
@@ -141,8 +175,10 @@ final class PinnedWindow: Identifiable {
                 frame = Screens.appKitRect(bounds)
                 layoutPanels()
             }
-            followWithCapture()
         }
+        // Every frame, not only when the window moves: an update held back by the rate limit
+        // still lands once the window stops.
+        followWithCapture()
         let screen = Screens.screen(for: frame)
         isFullScreen = screen.map { $0.frame == frame } ?? false
         if !focused { ignoresCoveringWhileFocused = false }
@@ -152,8 +188,92 @@ final class PinnedWindow: Identifiable {
 
         let wantsMirror = !isFullScreen
             && (!focused || (covered && !ignoresCoveringWhileFocused) || drag != nil || now < holdMirrorUntil)
+        if wantsMirror && !hasFrame && !loggedNoPicture {
+            loggedNoPicture = true
+            Trace.log("\(displayName): should cover other windows but has no picture (\(stream == nil ? "no capture running" : "no frame yet"))")
+        }
+        if hasFrame { loggedNoPicture = false }
         setMirror(wantsMirror && hasFrame)
         showPanels()
+    }
+
+    /// Called every frame while the window exists but isn't on the screen you're looking at:
+    /// minimized, its app hidden, or on another Space. In the last case (and with the setting on),
+    /// its live view comes along to this Space, fed by LegacyCapture, since ScreenCaptureKit gives
+    /// nothing for a window on another Space.
+    func updateAway(_ info: WindowInfo) {
+        if isOnScreen {
+            Trace.log("\(displayName): left the screen (another Space, minimized or hidden)")
+            isOnScreen = false
+            // Its last ScreenCaptureKit picture may be black (taken as the Space slid away).
+            hasFrame = false
+        }
+        guard followsSpaces, LegacyCapture.isAvailable, !isFullScreen, !isParked() else {
+            if isFollowing { stopFollowing() }
+            setMirror(false)
+            hidePanels()
+            return
+        }
+        if info.bounds != bounds {
+            bounds = info.bounds
+            frame = Screens.appKitRect(bounds)
+            layoutPanels()
+        }
+        isFocused = false
+        startFollowing()
+        if followPictureShown { setMirror(true) }
+        showPanels()
+    }
+
+    private func isParked() -> Bool {
+        let now = CACurrentMediaTime()
+        if let check = parkedCheck, now - check.time < 1 { return check.parked }
+        var parked = NSRunningApplication(processIdentifier: pid)?.isHidden ?? false
+        if !parked, let element { parked = AXWindow.isMinimized(element) }
+        parkedCheck = (now, parked)
+        return parked
+    }
+
+    private func startFollowing() {
+        guard followTimer == nil else { return }
+        isFollowing = true
+        Trace.log("\(displayName): on another Space; showing its live view here")
+        let timer = Timer(timeInterval: 1.0 / 12, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.captureAway() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        followTimer = timer
+        captureAway()
+    }
+
+    private func stopFollowing() {
+        followTimer?.invalidate()
+        followTimer = nil
+        if isFollowing { Trace.log("\(displayName): back on its own Space") }
+        isFollowing = false
+        followPictureShown = false
+    }
+
+    private func captureAway() {
+        guard !legacyCaptureBusy else { return }
+        legacyCaptureBusy = true
+        let id = windowID, area = bounds
+        legacyQueue.async { [weak self] in
+            let image = LegacyCapture.image(of: id)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.legacyCaptureBusy = false
+                    guard self.isFollowing, let image else { return }
+                    self.mirrorView.show(image: image, area: area)
+                    if !self.followPictureShown {
+                        self.followPictureShown = true
+                        self.setMirror(true)
+                        self.mirrorPanel.invalidateShadow()
+                    }
+                }
+            }
+        }
     }
 
     /// Puts the live view up straight away: you clicked outside the window, and whatever you
@@ -245,9 +365,10 @@ final class PinnedWindow: Identifiable {
     private func followWithCapture() {
         guard let stream else { return }
         let screen = Screens.screen(for: frame)
-        let onSameDisplay = stream.follow(windowBounds: bounds, scale: screen?.backingScaleFactor ?? 2,
-                                          framesPerSecond: screen?.maximumFramesPerSecond ?? 60)
-        if !onSameDisplay {
+        let follow = stream.follow(windowBounds: bounds, displays: Screens.globalFrames,
+                                   scale: screen?.backingScaleFactor ?? 2,
+                                   framesPerSecond: screen?.maximumFramesPerSecond ?? 60)
+        if follow == .otherDisplay {
             // Moved to another display: capture that one instead.
             Trace.log("\(displayName) moved to another display")
             stream.stop()
@@ -259,7 +380,7 @@ final class PinnedWindow: Identifiable {
     }
 
     private func received(_ frame: WindowStream.Frame) {
-        guard stream != nil else { return }
+        guard stream != nil, !isFollowing else { return }
         mirrorView.show(frame)
         if !hasFrame {
             hasFrame = true
@@ -335,6 +456,7 @@ final class PinnedWindow: Identifiable {
     // MARK: Unpinning
 
     func close() {
+        stopFollowing()
         stream?.stop()
         stream = nil
         for panel in [mirrorPanel, borderPanel] {

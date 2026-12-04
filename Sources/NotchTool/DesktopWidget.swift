@@ -86,6 +86,14 @@ final class DesktopWidgetController: NSObject {
         panel.contentView = container
 
         panel.setFrameTopLeftPoint(savedTopLeft(for: size) ?? defaultTopLeft())
+        // Covered by windows or a full-screen app: stop reading sensors and redrawing until it shows.
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: panel, queue: .main) { [weak self, weak panel] _ in
+            MainActor.assumeIsolated {
+                guard let self, let panel, self.prefs.showStatsWidget else { return }
+                if panel.occlusionState.contains(.visible) { self.stats.start() } else { self.stats.stop() }
+            }
+        })
         observers.append(NotificationCenter.default.addObserver(
             forName: NSWindow.didMoveNotification, object: panel, queue: .main) { [weak self, weak panel] _ in
             MainActor.assumeIsolated {
@@ -289,7 +297,7 @@ struct StatGauge: View {
             ShapedGlass(shape: GaugeTrack(lineWidth: Self.lineWidth, inset: Self.lineWidth / 2), frostInset: nil)
         }
         .frame(width: Self.diameter, height: Self.diameter)
-        .animation(.smooth(duration: 0.8), value: fraction)
+        .animation(.smooth(duration: 0.35), value: fraction)
     }
 
     /// Green at 0, through yellow and orange, to red at 1.
@@ -352,8 +360,8 @@ struct StatTablet: View {
             .shadow(color: Self.shadow, radius: 2, y: 1)
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .animation(.smooth(duration: 0.8), value: fraction)
-        .animation(.smooth(duration: 0.4), value: valueID)
+        .animation(.smooth(duration: 0.35), value: fraction)
+        .animation(.smooth(duration: 0.25), value: valueID)
     }
 }
 

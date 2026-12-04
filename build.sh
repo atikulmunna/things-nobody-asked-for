@@ -34,6 +34,9 @@ BIN_DIR="$(swift build -c release "${ARCH_FLAGS[@]}" --show-bin-path)"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN_DIR/$APP_NAME" "$APP/Contents/MacOS/$APP_NAME"
+# Drop the debug map: it lists every object and source file by full path, which would put the
+# builder's home folder (/Users/<name>/…) into the app.
+strip -S "$APP/Contents/MacOS/$APP_NAME"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns Resources/tool-*.icns "$APP/Contents/Resources/"
 # Clipboard History: emoji names and keywords.

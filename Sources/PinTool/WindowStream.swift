@@ -37,6 +37,7 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     private var lastRequest: CFTimeInterval = 0
     private var knownPIDs: Set<pid_t> = []
     private var isRefreshing = false
+    private var lastRefresh: CFTimeInterval = 0
 
     init(windowID: CGWindowID, onFrame: @escaping @Sendable (Frame) -> Void, onStop: @escaping @Sendable (Error) -> Void) {
         self.windowID = windowID
@@ -74,23 +75,30 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         Trace.log("capturing window \(windowID) in \(area) on display \(display.displayID)")
     }
 
-    /// Call when the window moves or resizes. Returns false if it's now on another display, and the
-    /// capture has to start over there.
+    enum Follow { case following, otherDisplay }
+
+    /// Call every frame with where the window is. Returns .otherDisplay if its middle is now on
+    /// another display (one of `displays`, global coordinates), and the capture has to start over
+    /// there. A window whose middle is on no display at all is sliding with a Space switch (or
+    /// dragged mostly off screen): the capture is left as it is.
     @discardableResult
-    func follow(windowBounds: CGRect, scale: CGFloat, framesPerSecond: Int) -> Bool {
+    func follow(windowBounds: CGRect, displays: [CGRect], scale: CGFloat, framesPerSecond: Int) -> Follow {
         lock.lock()
         defer { lock.unlock() }
-        guard let stream, let display else { return true }
+        guard let stream, let display else { return .following }
         let center = CGPoint(x: windowBounds.midX, y: windowBounds.midY)
-        guard display.frame.contains(center) else { return false }
+        if !display.frame.contains(center) {
+            return displays.contains { $0.contains(center) && $0 != display.frame } ? .otherDisplay : .following
+        }
         let visible = windowBounds.intersection(display.frame)
+        guard !visible.isNull, visible.width > 1, visible.height > 1 else { return .following }
         // Still inside the captured area and not much smaller than it: nothing to do.
         let fits = requestedArea.contains(visible)
             && requestedArea.width - visible.width <= 3 * Self.margin
             && requestedArea.height - visible.height <= 3 * Self.margin
-        guard !fits || scale != pixelScale || framesPerSecond != self.framesPerSecond else { return true }
+        guard !fits || scale != pixelScale || framesPerSecond != self.framesPerSecond else { return .following }
         let now = CACurrentMediaTime()
-        guard now - lastRequest > 0.04 else { return true }  // at most 25 times a second
+        guard now - lastRequest > 0.04 else { return .following }  // at most 25 times a second
         lastRequest = now
         let area = Self.area(around: windowBounds, on: display)
         requestedArea = area
@@ -104,30 +112,42 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
                 self.lock.withLock { if self.requestedArea == area { self.appliedArea = area } }
             }
         }
-        return true
+        return .following
     }
 
-    /// Leaves out apps that opened since the capture started, if one of them has a window here.
+    /// Leaves out apps whose windows ScreenCaptureKit didn't list when the capture started (apps
+    /// launched since, or that had no windows then), once one of their windows shows up here.
+    /// An app only counts as handled once the refreshed list really includes it; until then this
+    /// tries again every half second, or its window would show inside the live view for good.
     func excludeNewApps(onScreen windows: [WindowInfo]) {
         let area: CGRect
         lock.lock()
-        guard !isRefreshing, stream != nil else { lock.unlock(); return }
+        let now = CACurrentMediaTime()
+        guard !isRefreshing, stream != nil, now - lastRefresh > 0.5 else { lock.unlock(); return }
         area = requestedArea
         let newcomers = windows.filter { $0.layer == 0 && !knownPIDs.contains($0.pid) && $0.bounds.intersects(area) }
         guard !newcomers.isEmpty else { lock.unlock(); return }
         isRefreshing = true
-        // Don't ask again for these even if ScreenCaptureKit doesn't list them.
-        knownPIDs.formUnion(newcomers.map(\.pid))
+        lastRefresh = now
         lock.unlock()
+        let pids = Set(newcomers.map(\.pid))
         Task {
             defer { lock.withLock { isRefreshing = false } }
             guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
                   let window = content.windows.first(where: { $0.windowID == windowID }) else { return }
             let (stream, display) = lock.withLock { (self.stream, self.display) }
             guard let stream, let display else { return }
-            lock.withLock { knownPIDs.formUnion(content.applications.map(\.processID)) }
-            try? await stream.updateContentFilter(Self.filter(content, window: window, display: display))
-            Trace.log("left out \(newcomers.count) new window(s) from the capture of \(windowID)")
+            let listed = Set(content.applications.map(\.processID))
+            do {
+                try await stream.updateContentFilter(Self.filter(content, window: window, display: display))
+                lock.withLock { knownPIDs.formUnion(listed) }
+            } catch {
+                Trace.log("couldn't update the capture of \(windowID): \(error.localizedDescription)")
+                return
+            }
+            let names = pids.map { NSRunningApplication(processIdentifier: $0)?.localizedName ?? "pid \($0)" }.sorted()
+            let missing = pids.subtracting(listed)
+            Trace.log("left out \(names.joined(separator: ", ")) from the capture of \(windowID)" + (missing.isEmpty ? "" : "; not listed yet, will retry"))
         }
     }
 

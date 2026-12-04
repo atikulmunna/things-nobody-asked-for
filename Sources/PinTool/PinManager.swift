@@ -135,7 +135,8 @@ final class PinManager: ObservableObject {
     }
 
     private func style(_ pin: PinnedWindow) {
-        pin.applyStyle(width: prefs.borderWidth, color: prefs.borderColor, rounded: prefs.roundedCorners, visible: prefs.showBorder)
+        pin.applyStyle(width: prefs.borderWidth, color: prefs.borderColor, rounded: prefs.roundedCorners, visible: prefs.showBorder,
+                       followSpaces: prefs.followSpaces)
     }
 
     // MARK: Following
@@ -174,10 +175,10 @@ final class PinManager: ObservableObject {
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         for pin in pins {
             guard let index = list.firstIndex(where: { $0.id == pin.windowID }) else {
-                if WindowList.info(pin.windowID) == nil {
-                    unpin(pin, sound: false)  // closed
+                if let away = WindowList.info(pin.windowID) {
+                    pin.updateAway(away)  // minimized, hidden or on another Space
                 } else {
-                    pin.update(nil, focused: false, covered: false)  // minimized, hidden or on another Space
+                    unpin(pin, sound: false)  // closed
                 }
                 continue
             }

@@ -143,6 +143,17 @@ final class MirrorView: NSView {
         CATransaction.commit()
     }
 
+    /// A still picture of the window (from LegacyCapture, while it's on another Space); `area` is
+    /// the window's frame in global coordinates.
+    func show(image: CGImage, area: CGRect) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.contents = image
+        self.area = area
+        placeImage()
+        CATransaction.commit()
+    }
+
     /// Lines the captured area up with the screen, so the window in it sits exactly under the panel.
     /// Call after the panel moves.
     func placeImage() {

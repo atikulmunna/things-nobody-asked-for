@@ -48,7 +48,32 @@ enum WindowList {
     }
 }
 
+/// The deprecated CGWindowListCreateImage, looked up at run time. Unlike ScreenCaptureKit, which
+/// gives nothing for a window on another Space, it still pictures one. nil if macOS removes it.
+enum LegacyCapture {
+    private typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    private static let create: Create? = {
+        guard let handle = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
+              let symbol = dlsym(handle, "CGWindowListCreateImage") else { return nil }
+        return unsafeBitCast(symbol, to: Create.self)
+    }()
+
+    static var isAvailable: Bool { create != nil }
+
+    /// The window alone, without its shadow, at the display's resolution.
+    static func image(of id: CGWindowID) -> CGImage? {
+        // CGRectNull, kCGWindowListOptionIncludingWindow, kCGWindowImageBoundsIgnoreFraming
+        create?(.null, 1 << 3, id, 1 << 0)?.takeRetainedValue()
+    }
+}
+
 enum Screens {
+    /// Every display's frame in global coordinates (y down from the main display's top).
+    static var globalFrames: [CGRect] {
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        return NSScreen.screens.map { CGRect(x: $0.frame.minX, y: height - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height) }
+    }
+
     /// Converts global screen coordinates (y down from the main display's top) to AppKit's (y up).
     static func appKitRect(_ rect: CGRect) -> CGRect {
         let height = NSScreen.screens.first?.frame.height ?? 0
@@ -98,6 +123,10 @@ enum AXWindow {
 
     static func title(of element: AXUIElement) -> String? {
         (copy(element, kAXTitleAttribute) as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    static func isMinimized(_ element: AXUIElement) -> Bool {
+        (copy(element, kAXMinimizedAttribute) as? Bool) ?? false
     }
 
     /// Position (top left, global coordinates) and size.

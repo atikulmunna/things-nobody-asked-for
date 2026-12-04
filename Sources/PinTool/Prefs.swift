@@ -42,6 +42,11 @@ final class Prefs: ObservableObject {
     @Published var playSounds: Bool {
         didSet { defaults.set(playSounds, forKey: "playSounds") }
     }
+    /// While a pinned window is on another Space (you switched desktops or went into a full-screen
+    /// app), show its live view where you are, on top.
+    @Published var followSpaces: Bool {
+        didSet { defaults.set(followSpaces, forKey: "followSpaces") }
+    }
     var hasLaunchedBefore: Bool {
         get { defaults.bool(forKey: "hasLaunchedBefore") }
         set { defaults.set(newValue, forKey: "hasLaunchedBefore") }
@@ -57,7 +62,7 @@ final class Prefs: ObservableObject {
         defaults = Demo.isIsolated ? UserDefaults(suiteName: "io.github.atikulmunna.glasspin.demo")! : ToolStore.defaults
         defaults.register(defaults: [
             "showBorder": true, "useAccentColor": true, "borderHex": "#FF9F0A", "borderWidth": 4.0,
-            "borderOpacity": 1.0, "roundedCorners": true, "playSounds": true,
+            "borderOpacity": 1.0, "roundedCorners": true, "playSounds": true, "followSpaces": true,
         ])
         hotKey = defaults.data(forKey: "hotKey").flatMap { try? JSONDecoder().decode(KeyCombo.self, from: $0) } ?? .default
         showBorder = defaults.bool(forKey: "showBorder")
@@ -67,6 +72,7 @@ final class Prefs: ObservableObject {
         borderOpacity = min(max(defaults.double(forKey: "borderOpacity"), 0.1), 1)
         roundedCorners = defaults.bool(forKey: "roundedCorners")
         playSounds = defaults.bool(forKey: "playSounds")
+        followSpaces = defaults.bool(forKey: "followSpaces")
     }
 }
 

@@ -2,7 +2,8 @@ import AppKit
 import IOKit
 
 /// CPU and GPU temperatures, memory and disk space, sampled while something shows them:
-/// temperatures and memory every two seconds, the disk every 30.
+/// temperatures and memory every five seconds, the disk every 30. Values are published only when
+/// what the widget shows changes (a whole degree, a whole percent), so it isn't redrawn for nothing.
 @MainActor
 final class SystemStatsService: ObservableObject {
     /// Average die temperatures in °C; nil until the first reading, or when the Mac has no such sensors.
@@ -19,10 +20,10 @@ final class SystemStatsService: ObservableObject {
     private var ticks = 0
     private var observers: [NSObjectProtocol] = []
 
-    private static let interval: TimeInterval = 2
-    private static let diskEvery = 15
+    private static let interval: TimeInterval = 5
+    private static let diskEvery = 6
     /// Weight of each new temperature reading, to smooth out the sensors' jitter.
-    private static let smoothing = 0.4
+    private static let smoothing = 0.6
 
     init() {
         // No point reading sensors while the displays are off.
@@ -77,11 +78,27 @@ final class SystemStatsService: ObservableObject {
     }
 
     private func apply(_ reading: StatsSampler.Reading) {
-        cpu = Self.smooth(cpu, reading.cpu)
-        gpu = Self.smooth(gpu, reading.gpu)
+        smoothedCPU = Self.smooth(smoothedCPU, reading.cpu)
+        smoothedGPU = Self.smooth(smoothedGPU, reading.gpu)
+        // Each published change redraws the widget, digits rolling: publish only what the widget would
+        // show differently, and only once the reading has moved a whole step away from what's shown,
+        // so a value sitting on a boundary doesn't flip back and forth (52°, 53°, 52°…).
+        if Self.movedAStep(smoothedCPU, from: cpu, step: 1) { cpu = smoothedCPU }
+        if Self.movedAStep(smoothedGPU, from: gpu, step: 1) { gpu = smoothedGPU }
         if hasGPU != reading.hasGPU { hasGPU = reading.hasGPU }
-        if let memory = reading.memory, memory != self.memory { self.memory = memory }
+        if let memory = reading.memory, Self.movedAStep(memory.fraction, from: self.memory?.fraction, step: 0.01) {
+            self.memory = memory
+        }
         if let disk = reading.disk, disk != self.disk { self.disk = disk }
+    }
+
+    private var smoothedCPU: Double?
+    private var smoothedGPU: Double?
+
+    private static func movedAStep(_ new: Double?, from shown: Double?, step: Double) -> Bool {
+        guard let new else { return false }
+        guard let shown else { return true }
+        return abs(new - shown) >= step
     }
 
     private static func smooth(_ old: Double?, _ new: Double?) -> Double? {
