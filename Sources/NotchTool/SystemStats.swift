@@ -56,6 +56,7 @@ final class SystemStatsService: ObservableObject {
 
     private func resumeTimer() {
         guard running, timer == nil else { return }
+        notchTrace("stats: reading sensors")
         ticks = 0
         sample()
         let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
@@ -67,6 +68,7 @@ final class SystemStatsService: ObservableObject {
     }
 
     private func pauseTimer() {
+        if timer != nil { notchTrace("stats: paused") }
         timer?.invalidate()
         timer = nil
     }
@@ -74,6 +76,7 @@ final class SystemStatsService: ObservableObject {
     private func sample() {
         let includeDisk = ticks % Self.diskEvery == 0
         ticks += 1
+        notchTrace("stats: sample\(includeDisk ? " (with disk)" : "")")
         sampler.read(includeDisk: includeDisk) { [weak self] reading in self?.apply(reading) }
     }
 

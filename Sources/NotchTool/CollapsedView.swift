@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The closed notch. With a live activity it grows black "wings" on either side of the
@@ -135,22 +136,126 @@ struct EqualizerBars: View {
     var color: Color
     var playing: Bool
 
-    private let speeds: [Double] = [5.1, 7.3, 4.2, 6.4]
-    private let phases: [Double] = [0, 1.7, 3.1, 0.9]
-
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !playing)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .center, spacing: 2.5) {
-                ForEach(0..<4, id: \.self) { i in
-                    let wave = (sin(t * speeds[i] + phases[i]) + 0.5 * sin(t * speeds[i] * 1.7 + phases[i] * 2)) / 1.5
-                    let height = playing ? 0.3 + 0.7 * (wave + 1) / 2 : 0.22
-                    Capsule()
-                        .fill(color.gradient)
-                        .frame(width: 3, height: max(3, 14 * height))
-                }
-            }
+        EqualizerLayer(color: color, playing: playing)
+            .frame(width: EqualizerView.width, height: EqualizerView.height)
             .frame(maxHeight: .infinity)
+    }
+}
+
+private struct EqualizerLayer: NSViewRepresentable {
+    var color: Color
+    var playing: Bool
+
+    func makeNSView(context: Context) -> EqualizerView { EqualizerView() }
+
+    func updateNSView(_ view: EqualizerView, context: Context) {
+        view.configure(color: NSColor(color), playing: playing)
+    }
+}
+
+/// Four bars bouncing to the music, as Core Animation loops the window server plays: animating
+/// them in SwiftUI redrew the whole notch 24 times a second for as long as music played.
+final class EqualizerView: NSView {
+    static let barWidth: CGFloat = 3
+    static let spacing: CGFloat = 2.5
+    static let height: CGFloat = 14
+    static let width = 4 * barWidth + 3 * spacing
+
+    /// Each bar is two waves, the second 1.7 times as fast. The speeds (radians a second) are
+    /// rounded to whole turns per loop so the 6-second loop repeats without a jump.
+    private static let speeds: [Double] = [5.1, 7.3, 4.2, 6.4]
+    private static let phases: [Double] = [0, 1.7, 3.1, 0.9]
+    private static let loop: Double = 6
+    private static let samplesPerSecond = 30.0
+    private static let restHeight = max(3, height * 0.22)
+
+    private let bars = (0..<4).map { _ in CAGradientLayer() }
+    private var color: NSColor?
+    private var playing = false
+    private var animating = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        for bar in bars {
+            bar.cornerRadius = Self.barWidth / 2
+            bar.startPoint = CGPoint(x: 0.5, y: 1)
+            bar.endPoint = CGPoint(x: 0.5, y: 0)
+            bar.actions = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull()]
+            layer?.addSublayer(bar)
         }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func configure(color: NSColor, playing: Bool) {
+        if color != self.color {
+            self.color = color
+            // Like SwiftUI's `color.gradient`: a little lighter at the top.
+            let top = color.blended(withFraction: 0.18, of: .white) ?? color
+            let bottom = color.blended(withFraction: 0.08, of: .black) ?? color
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for bar in bars { bar.colors = [top.cgColor, bottom.cgColor] }
+            CATransaction.commit()
+        }
+        self.playing = playing
+        update()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        animating = false
+        update()
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, bar) in bars.enumerated() {
+            bar.bounds = CGRect(x: 0, y: 0, width: Self.barWidth, height: Self.restHeight)
+            bar.position = CGPoint(x: CGFloat(index) * (Self.barWidth + Self.spacing) + Self.barWidth / 2, y: bounds.midY)
+        }
+        CATransaction.commit()
+    }
+
+    private func update() {
+        let animate = playing && window != nil
+        guard animate != animating else { return }
+        animating = animate
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (index, bar) in bars.enumerated() {
+            if animate {
+                bar.add(Self.bounce(bar: index), forKey: "bounce")
+            } else {
+                bar.removeAnimation(forKey: "bounce")
+            }
+        }
+        CATransaction.commit()
+    }
+
+    private static func bounce(bar: Int) -> CAAnimation {
+        let turns1 = (speeds[bar] * loop / (2 * .pi)).rounded()
+        let turns2 = (speeds[bar] * 1.7 * loop / (2 * .pi)).rounded()
+        let count = Int(loop * samplesPerSecond)
+        let values: [CGFloat] = (0...count).map { step in
+            let t = Double(step) / Double(count) * loop
+            let wave = (sin(2 * .pi * turns1 * t / loop + phases[bar])
+                        + 0.5 * sin(2 * .pi * turns2 * t / loop + phases[bar] * 2)) / 1.5
+            return max(3, height * (0.3 + 0.7 * (wave + 1) / 2))
+        }
+        let animation = CAKeyframeAnimation(keyPath: "bounds.size.height")
+        animation.values = values
+        animation.calculationMode = .linear
+        animation.duration = loop
+        animation.repeatCount = .infinity
+        animation.isRemovedOnCompletion = false
+        return animation
     }
 }

@@ -23,6 +23,8 @@ final class DesktopWidgetController: NSObject {
     }
     private var bag = Set<AnyCancellable>()
     private var observers: [NSObjectProtocol] = []
+    /// Starts the sensors once the widget has stayed uncovered for a moment.
+    private var resumeStats: DispatchWorkItem?
 
     /// The window's top left corner, so the spot survives size changes.
     private static let positionKey = "statsWidgetTopLeft"
@@ -59,9 +61,17 @@ final class DesktopWidgetController: NSObject {
         stats.start()
         panel.orderFrontRegardless()
         onPlaced?()
+        // Shown already covered (under a full-screen app, say): no occlusion change may ever come.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak panel] in
+            guard let self, let panel, panel.isVisible, !panel.occlusionState.contains(.visible) else { return }
+            notchTrace("widget: shown covered")
+            self.stats.stop()
+        }
     }
 
     private func hide() {
+        resumeStats?.cancel()
+        resumeStats = nil
         panel?.orderOut(nil)
         stats.stop()
     }
@@ -91,7 +101,23 @@ final class DesktopWidgetController: NSObject {
             forName: NSWindow.didChangeOcclusionStateNotification, object: panel, queue: .main) { [weak self, weak panel] _ in
             MainActor.assumeIsolated {
                 guard let self, let panel, self.prefs.showStatsWidget else { return }
-                if panel.occlusionState.contains(.visible) { self.stats.start() } else { self.stats.stop() }
+                let visible = panel.occlusionState.contains(.visible)
+                notchTrace("widget: \(visible ? "visible" : "covered")")
+                self.resumeStats?.cancel()
+                self.resumeStats = nil
+                if visible {
+                    // Spaces and full-screen transitions uncover it for a moment: start reading only
+                    // once it has stayed visible.
+                    let work = DispatchWorkItem { [weak self, weak panel] in
+                        guard let self, let panel, self.prefs.showStatsWidget,
+                              panel.occlusionState.contains(.visible) else { return }
+                        self.stats.start()
+                    }
+                    self.resumeStats = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+                } else {
+                    self.stats.stop()
+                }
             }
         })
         observers.append(NotificationCenter.default.addObserver(

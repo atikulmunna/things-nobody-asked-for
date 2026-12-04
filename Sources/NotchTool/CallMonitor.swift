@@ -81,8 +81,12 @@ final class CallMonitor: ObservableObject {
     }
 
     private var inputDevice: AudioObjectID?
+    private var lastUsers: [String] = []
     private lazy var inputListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-        MainActor.assumeIsolated { self?.poll() }
+        MainActor.assumeIsolated {
+            notchTrace("call: the microphone started or stopped")
+            self?.poll()
+        }
     }
     private lazy var defaultInputListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
         MainActor.assumeIsolated { self?.attachToDefaultInput() }
@@ -102,6 +106,7 @@ final class CallMonitor: ObservableObject {
     private func schedulePolling() {
         let interval: TimeInterval = call != nil ? 1 : 5
         guard timer?.timeInterval != interval else { return }
+        notchTrace("call: checking every \(Int(interval)) s")
         timer?.invalidate()
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
@@ -116,6 +121,10 @@ final class CallMonitor: ObservableObject {
     private func poll() {
         guard #available(macOS 14.2, *) else { return }
         let users = Self.microphoneUsers()
+        if users != lastUsers {
+            lastUsers = users
+            notchTrace("call: microphone in use by \(users.isEmpty ? "nobody" : users.joined(separator: ", "))")
+        }
         let match = users.lazy.compactMap { Self.app(for: $0, in: Self.callApps) }.first
             ?? users.lazy.compactMap { Self.app(for: $0, in: Self.browsers) }.first
 
@@ -129,6 +138,7 @@ final class CallMonitor: ObservableObject {
                 } ?? url?.deletingPathExtension().lastPathComponent ?? "Call"
                 icon = url.map { NSWorkspace.shared.icon(forFile: $0.path) }
                 call = ActiveCall(bundleID: bundleID, appName: name, startedAt: Date())
+                notchTrace("call: started in \(name)")
             }
         } else if call != nil, endTask == nil {
             // Apps can pause the microphone briefly; end the call only after a few quiet seconds.
@@ -147,6 +157,7 @@ final class CallMonitor: ObservableObject {
     }
 
     private func callEnded() {
+        notchTrace("call: ended")
         if mutedByUs { setMuted(false) }
         call = nil
         icon = nil

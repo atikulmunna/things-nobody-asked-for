@@ -18,17 +18,30 @@ enum AudioOutputProbe {
 
     /// True if any audio process of the app is running output, false if it has some but none is,
     /// nil if Core Audio knows no process of it.
+    @MainActor
     static func isOutputting(appBundleID: String) -> Bool? {
         let families = audioBundleIDs(for: appBundleID)
         var found = false
-        for object in processObjects() {
-            guard let bundle = string(object, kAudioProcessPropertyBundleID),
+        let objects = processObjects()
+        // A process's bundle ID never changes: ask Core Audio once per process, not every second.
+        bundleIDs = bundleIDs.filter { objects.contains($0.key) }
+        for object in objects {
+            let bundle: String?
+            if let known = bundleIDs[object] {
+                bundle = known
+            } else {
+                bundle = string(object, kAudioProcessPropertyBundleID)
+                bundleIDs[object] = .some(bundle)
+            }
+            guard let bundle,
                   families.contains(where: { bundle == $0 || bundle.hasPrefix($0 + ".") }) else { continue }
             found = true
             if uint32(object, kAudioProcessPropertyIsRunningOutput) == 1 { return true }
         }
         return found ? false : nil
     }
+
+    @MainActor private static var bundleIDs: [AudioObjectID: String?] = [:]
 
     /// The default output device is muted.
     static func isSystemOutputMuted() -> Bool {

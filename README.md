@@ -131,7 +131,7 @@ numbers to Glass Notch. No credentials are read.
 
 ## Install
 
-Download `macToys-1.0.3.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.3),
+Download `macToys-1.0.4.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.4),
 open it and drag macToys into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then
@@ -198,6 +198,7 @@ Debug switches (environment variables), e.g.
 | `GLASSCLIP_DEMO=1`, `GLASSCLIP_OPEN=1\|emoji` | Sample clipboard history; open the panel at launch |
 | `GLASSNOTCH_PIN=expanded`, `GLASSNOTCH_TAB=media\|clipboard\|agents\|screenshots`, `GLASSNOTCH_DEMO=1\|tour` | Freeze the notch open on a page; demo loops |
 | `GLASSNOTCH_DROP_DURATION=1`, `GLASSNOTCH_SHOW_ACTIONS=1` | Act like a player that never streams its length; show the cover's play/pause without hovering |
+| `GLASSNOTCH_TRACE=1`, `GLASSNOTCH_IGNORE_FULLSCREEN=1` | Log calls, the stats widget pausing and now playing; keep live activities in the notch in full screen |
 | `GLASSPIN_PIN=<window id>`, `GLASSPIN_TRACE=1` | Pin a window at launch; log pins and capture |
 | `GLASSTERM_OPEN=1`, `GLASSTERM_TYPE="ls"`, `GLASSTERM_TRACE=1` | Open the terminal on Xcode at launch and type a command |
 

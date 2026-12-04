@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ArtworkView: View {
@@ -42,19 +43,40 @@ struct AnimatedCover: View {
     var body: some View {
         let small = size < 32
         let shape = RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
-        TimelineView(.animation(minimumInterval: small ? 1.0 / 15 : 1.0 / 24, paused: !playing)) { context in
-            let time = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 10_000) * Self.speed
-            Canvas { canvas, area in
-                Self.drawRibbon(in: &canvas, area: area, time: time, small: small)
+        Group {
+            if small {
+                // The closed notch's cover: its own layer, redrawn on its own, so the rest of the
+                // notch isn't laid out and redrawn 15 times a second while music plays.
+                SmallRibbon(playing: playing)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !playing)) { context in
+                    let time = Self.time(context.date)
+                    Canvas { canvas, area in
+                        Self.drawRibbon(in: &canvas, area: area, time: time, small: small)
+                    }
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18),
+                                                 .init(color: .black, location: 0.82), .init(color: .clear, location: 1)],
+                                         startPoint: .leading, endPoint: .trailing))
+                }
             }
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18),
-                                         .init(color: .black, location: 0.82), .init(color: .clear, location: 1)],
-                                 startPoint: .leading, endPoint: .trailing))
         }
         .background(LinearGradient(colors: [.black.opacity(0.3), .black.opacity(0.55)],
                                    startPoint: .top, endPoint: .bottom))
         .overlay(LinearGradient(colors: [.white.opacity(0.1), .clear], startPoint: .top, endPoint: .center))
         .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: small ? 0.5 : 0.8))
+    }
+
+    static func time(_ date: Date) -> Double {
+        date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 10_000) * speed
+    }
+
+    /// The small cover's four strands, brighter toward the middle, as Core Graphics paths.
+    static func smallStrands(area: CGSize, time: Double) -> [(path: CGPath, opacity: Double)] {
+        let strands = 4
+        return (0..<strands).map { index in
+            let centered = 1 - abs(Double(index) / Double(strands - 1) - 0.5) * 2
+            return (wave(strand: index, of: strands, area: area, time: time).cgPath, 0.3 + 0.55 * centered)
+        }
     }
 
     private static func drawRibbon(in canvas: inout GraphicsContext, area: CGSize, time: Double, small: Bool) {
@@ -100,6 +122,81 @@ struct AnimatedCover: View {
             if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }
         return path
+    }
+}
+
+private struct SmallRibbon: NSViewRepresentable {
+    var playing: Bool
+
+    func makeNSView(context: Context) -> SmallRibbonView { SmallRibbonView() }
+
+    func updateNSView(_ view: SmallRibbonView, context: Context) {
+        view.playing = playing
+    }
+}
+
+/// AnimatedCover's strands at notch size, drawn 15 times a second into this view's layer only.
+final class SmallRibbonView: NSView {
+    var playing = false {
+        didSet { if playing != oldValue { updateTimer() } }
+    }
+    private var timer: Timer?
+    private let fade = CAGradientLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+        // Fades the strands out at both ends.
+        fade.startPoint = CGPoint(x: 0, y: 0.5)
+        fade.endPoint = CGPoint(x: 1, y: 0.5)
+        fade.colors = [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+        fade.locations = [0, 0.18, 0.82, 1]
+        layer?.mask = fade
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fade.frame = bounds
+        CATransaction.commit()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateTimer()
+        needsDisplay = true
+    }
+
+    private func updateTimer() {
+        let run = playing && window != nil
+        if !run {
+            timer?.invalidate()
+            timer = nil
+        } else if timer == nil {
+            let timer = Timer(timeInterval: 1.0 / 15, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.needsDisplay = true }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.setLineWidth(0.6)
+        context.setLineJoin(.round)
+        for strand in AnimatedCover.smallStrands(area: bounds.size, time: AnimatedCover.time(Date())) {
+            context.addPath(strand.path)
+            context.setStrokeColor(NSColor.white.withAlphaComponent(strand.opacity).cgColor)
+            context.strokePath()
+        }
     }
 }
 

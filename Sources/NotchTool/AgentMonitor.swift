@@ -343,18 +343,26 @@ final class TranscriptScanner: @unchecked Sendable {
             state.partial = Data()
         }
         try? handle.seek(toOffset: state.offset)
-        guard let data = try? handle.readToEnd(), !data.isEmpty else { return }
-        state.offset += UInt64(data.count)
+        // A few megabytes at a time, freeing each line's parsed objects as it goes. Reading a whole
+        // transcript at once (tens of MB at launch, screenshots included) and keeping every line's
+        // objects until the scan ended pushed memory past 350 MB.
+        while true {
+            let chunk: Data? = autoreleasepool { try? handle.read(upToCount: Self.chunkSize) }
+            guard let data = chunk, !data.isEmpty else { break }
+            state.offset += UInt64(data.count)
 
-        var buffer = state.partial
-        buffer.append(data)
-        var lineStart = buffer.startIndex
-        while let newline = buffer[lineStart...].firstIndex(of: 0x0A) {
-            process(buffer[lineStart..<newline], state: state)
-            lineStart = buffer.index(after: newline)
+            var buffer = state.partial
+            buffer.append(data)
+            var lineStart = buffer.startIndex
+            while let newline = buffer[lineStart...].firstIndex(of: 0x0A) {
+                autoreleasepool { process(buffer[lineStart..<newline], state: state) }
+                lineStart = buffer.index(after: newline)
+            }
+            state.partial = Data(buffer[lineStart...])
         }
-        state.partial = Data(buffer[lineStart...])
     }
+
+    private static let chunkSize = 4 << 20
 
     private static let userMarker = Data("\"type\":\"user\"".utf8)
     private static let assistantMarker = Data("\"type\":\"assistant\"".utf8)
