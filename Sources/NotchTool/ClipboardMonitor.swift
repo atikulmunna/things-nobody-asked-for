@@ -1,6 +1,11 @@
 import AppKit
+import Combine
+import ImageIO
+import MacToysKit
 
-/// Recent clipboard history, kept in memory only (never written to disk).
+/// The notch's clipboard list. While Clipboard History is on, this is its history (one history for
+/// all of macToys: clearing or deleting in either place is the same list). With it off, Glass Notch
+/// keeps a short list of its own, in memory only (never written to disk).
 ///
 /// Items that password managers mark as concealed or transient are skipped.
 @MainActor
@@ -12,9 +17,15 @@ final class ClipboardMonitor: ObservableObject {
             case files([URL])
         }
 
-        let id = UUID()
+        let id: UUID
         let content: Content
-        let date = Date()
+        let date: Date
+
+        init(id: UUID = UUID(), content: Content, date: Date = Date()) {
+            self.id = id
+            self.content = content
+            self.date = date
+        }
     }
 
     @Published private(set) var items: [Item] = []
@@ -23,6 +34,15 @@ final class ClipboardMonitor: ObservableObject {
     private var timer: Timer?
     private let maxItems = 20
     private let maxImages = 6
+
+    /// Showing Clipboard History's items (see SharedClipboard) rather than our own.
+    private var sharedMode = false
+    private var sharedEntries: [SharedClipboard.Entry] = []
+    private var subscription: AnyCancellable?
+    /// Small pictures of shared image entries, made off the main thread: the files are full-size
+    /// screenshots, tens of megabytes each once decoded.
+    private var thumbnails: [UUID: NSImage] = [:]
+    private var loadingThumbnails = Set<UUID>()
 
     /// Pasteboard markers (nspasteboard.org) for content that should not be recorded.
     private static let ignoredTypes: Set<String> = [
@@ -34,6 +54,85 @@ final class ClipboardMonitor: ObservableObject {
     ]
 
     func start() {
+        subscription = SharedClipboard.shared.$entries.sink { [weak self] entries in
+            MainActor.assumeIsolated {
+                if let entries { self?.showShared(entries) } else { self?.keepOwnList() }
+            }
+        }
+    }
+
+    func stop() {
+        subscription = nil
+        stopWatching()
+    }
+
+    // MARK: Clipboard History's list
+
+    private func showShared(_ entries: [SharedClipboard.Entry]) {
+        let wasShared = sharedMode
+        if !sharedMode {
+            sharedMode = true
+            stopWatching()
+        }
+        if entries.count != sharedEntries.count || !wasShared {
+            notchTrace("clipboard: showing Clipboard History's \(entries.count) items")
+        }
+        sharedEntries = Array(entries.prefix(maxItems))
+        let ids = Set(sharedEntries.map(\.id))
+        thumbnails = thumbnails.filter { ids.contains($0.key) }
+        items = sharedEntries.map { entry in
+            let content: Content
+            switch entry.content {
+            case .text(let text): content = .text(text)
+            case .files(let urls): content = .files(urls)
+            case .image(let url, let size): content = .image(thumbnail(for: entry.id, url: url, size: size))
+            }
+            return Item(id: entry.id, content: content, date: entry.date)
+        }
+    }
+
+    /// The cached thumbnail, or a blank stand-in of the right size while it's made.
+    private func thumbnail(for id: UUID, url: URL, size: CGSize) -> NSImage {
+        if let image = thumbnails[id] { return image }
+        if !loadingThumbnails.contains(id) {
+            loadingThumbnails.insert(id)
+            Task.detached(priority: .utility) { [weak self] in
+                let picture = Self.makeThumbnail(url: url)
+                await self?.thumbnailMade(picture, id: id, size: size)
+            }
+        }
+        return NSImage(size: size == .zero ? CGSize(width: 1, height: 1) : size)
+    }
+
+    private func thumbnailMade(_ picture: CGImage?, id: UUID, size: CGSize) {
+        loadingThumbnails.remove(id)
+        guard let picture, sharedMode else { return }
+        // Reports the full size, which the row shows ("Image · 2940×1912").
+        thumbnails[id] = NSImage(cgImage: picture, size: size == .zero
+                                 ? CGSize(width: picture.width, height: picture.height) : size)
+        showShared(sharedEntries)
+    }
+
+    private nonisolated static func makeThumbnail(url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 96,
+                                        kCGImageSourceCreateThumbnailWithTransform: true]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    // MARK: Our own list (Clipboard History off)
+
+    private func keepOwnList() {
+        notchTrace("clipboard: keeping Glass Notch's own list (Clipboard History is off)")
+        if sharedMode {
+            sharedMode = false
+            sharedEntries = []
+            thumbnails = [:]
+            items = []
+        }
+        guard timer == nil else { return }
+        changeCount = NSPasteboard.general.changeCount
         if ProcessInfo.processInfo.environment["GLASSNOTCH_SAMPLE_CLIPS"] != nil {
             // Debug aid: sample history, without touching the real clipboard.
             for text in ["git commit -m \"Liquid glass notch\"", "https://developer.apple.com/documentation/appkit",
@@ -49,7 +148,7 @@ final class ClipboardMonitor: ObservableObject {
         self.timer = timer
     }
 
-    func stop() {
+    private func stopWatching() {
         timer?.invalidate()
         timer = nil
     }
@@ -100,6 +199,10 @@ final class ClipboardMonitor: ObservableObject {
 
     /// Puts an item back on the clipboard and moves it to the front.
     func copy(_ item: Item) {
+        if sharedMode, let actions = SharedClipboard.shared.actions {
+            actions.copy(item.id)
+            return
+        }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         switch item.content {
@@ -128,10 +231,19 @@ final class ClipboardMonitor: ObservableObject {
     }
 
     func remove(_ item: Item) {
+        if sharedMode, let actions = SharedClipboard.shared.actions {
+            actions.remove(item.id)
+            return
+        }
         items.removeAll { $0.id == item.id }
     }
 
+    /// Clears the list. With Clipboard History on, that's its history (pinned items stay).
     func clear() {
+        if sharedMode, let actions = SharedClipboard.shared.actions {
+            actions.clear()
+            return
+        }
         items.removeAll()
     }
 }

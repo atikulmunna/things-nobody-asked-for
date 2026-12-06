@@ -89,7 +89,7 @@ struct SettingsView: View {
                 Picker("Keep up to", selection: $prefs.historyLimit) {
                     ForEach([25, 50, 100, 200], id: \.self) { Text("\($0) items").tag($0) }
                 }
-                Toggle("Remember history after restart", isOn: $prefs.persistHistory)
+                Toggle("Keep history when the Mac restarts", isOn: $prefs.persistHistory)
                 Toggle("Pause recording", isOn: $prefs.paused)
                 HStack {
                     Spacer()
@@ -98,7 +98,7 @@ struct SettingsView: View {
             } header: {
                 Text("History")
             } footer: {
-                Text("Pinned items are always kept. Passwords copied from password managers are never recorded. History stays on this Mac.")
+                Text("As on Windows, history is cleared when the Mac restarts, unless you keep it; pinned items always stay. Glass Notch shows this same history. Passwords are never recorded (password managers mark them as secret), though they still paste with ⌘V. History stays on this Mac.")
             }
 
         }

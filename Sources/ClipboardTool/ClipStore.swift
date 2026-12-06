@@ -4,8 +4,9 @@ import CryptoKit
 /// The clipboard history, newest first, saved under Application Support.
 ///
 /// `history.json` holds the entries; binary pasteboard data sits next to it in `blobs/`. Both are
-/// readable by this user only. When "Remember history after restart" is off, only pinned entries
-/// are written to disk and the rest are deleted on quit.
+/// readable by this user only. Unless "Keep history when the Mac restarts" is on, the first launch
+/// after the Mac restarts keeps only pinned entries, as Windows does. Quitting or updating macToys
+/// keeps the history.
 @MainActor
 final class ClipStore: ObservableObject {
     @Published private(set) var items: [ClipItem] = []
@@ -30,9 +31,11 @@ final class ClipStore: ObservableObject {
     // MARK: Loading and saving
 
     func load() {
+        let restarted = Self.macRestartedSinceLastLoad(defaults: prefs.defaults)
         if let data = try? Data(contentsOf: indexURL),
            let saved = try? JSONDecoder().decode([ClipItem].self, from: data) {
-            items = saved.filter { (prefs.persistHistory || $0.pinned) && blobsExist(for: $0) }
+            items = saved.filter { (prefs.persistHistory || $0.pinned || !restarted) && blobsExist(for: $0) }
+            if items.count != saved.count { scheduleSave() }
         }
         // Remove data no entry refers to (deleted entries, or history not kept after a restart).
         let keep = Set(items.map(\.id.uuidString))
@@ -54,8 +57,7 @@ final class ClipStore: ObservableObject {
     func saveNow() {
         saveTask?.cancel()
         saveTask = nil
-        let saved = items.filter { prefs.persistHistory || $0.pinned }
-        guard let data = try? JSONEncoder().encode(saved) else { return }
+        guard let data = try? JSONEncoder().encode(items) else { return }
         let url = indexURL
         io.async {
             try? data.write(to: url, options: .atomic)
@@ -63,14 +65,26 @@ final class ClipStore: ObservableObject {
         }
     }
 
-    /// Writes the index and, if history is not kept, deletes everything that is not pinned.
+    /// Writes the index before macToys quits.
     func prepareForQuit() {
         saveNow()
         io.sync {}
-        guard !prefs.persistHistory else { return }
-        for item in items where !item.pinned {
-            try? FileManager.default.removeItem(at: blobDirectory(for: item.id))
-        }
+    }
+
+    /// True on the first load after the Mac started up again. The boot time is remembered; before
+    /// there is one (the first launch with this check), nothing counts as a restart.
+    private static func macRestartedSinceLastLoad(defaults: UserDefaults) -> Bool {
+        var boot = timeval()
+        var size = MemoryLayout<timeval>.size
+        var mib: [Int32] = [CTL_KERN, KERN_BOOTTIME]
+        guard sysctl(&mib, 2, &boot, &size, nil, 0) == 0 else { return false }
+        let bootTime = Double(boot.tv_sec) + Double(boot.tv_usec) / 1_000_000
+        let key = "lastBootTime"
+        let previous = defaults.object(forKey: key) as? Double
+        defaults.set(bootTime, forKey: key)
+        // The clock can be nudged after startup: a few seconds' difference is the same boot.
+        guard let previous else { return false }
+        return abs(previous - bootTime) > 5
     }
 
     // MARK: Changes

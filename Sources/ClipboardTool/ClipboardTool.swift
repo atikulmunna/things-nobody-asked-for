@@ -57,6 +57,7 @@ public final class ClipboardTool: Tool {
             }
             prefs.$hotKey.sink { HotKeyCenter.shared.set($0, for: .clipboard) }.store(in: &subscriptions)
             prefs.$emojiHotKey.sink { HotKeyCenter.shared.set($0, for: .emoji) }.store(in: &subscriptions)
+            shareWithNotch(store)
         }
 
         prefs.$historyLimit.dropFirst().sink { [weak store] limit in
@@ -75,6 +76,7 @@ public final class ClipboardTool: Tool {
     public func stop() {
         guard isRunning else { return }
         isRunning = false
+        SharedClipboard.shared.disconnect()
         subscriptions.removeAll()
         watcher.stop()
         screenshots.stop()
@@ -89,6 +91,44 @@ public final class ClipboardTool: Tool {
 
     public func prepareForQuit() {
         store?.prepareForQuit()
+    }
+
+    /// Glass Notch shows this history instead of keeping its own (see SharedClipboard).
+    private func shareWithNotch(_ store: ClipStore) {
+        SharedClipboard.shared.connect(.init(
+            copy: { [weak self, weak store] id in
+                guard let self, let store, let item = store.items.first(where: { $0.id == id }) else { return }
+                store.writeToPasteboard(item, plainText: false)
+                self.watcher.skipCurrentChange()
+                store.promote(item)
+            },
+            remove: { [weak store] id in
+                guard let store, let item = store.items.first(where: { $0.id == id }) else { return }
+                store.delete(item)
+            },
+            clear: { [weak store] in store?.clearUnpinned() }
+        ))
+        store.$items
+            .map { items in items.map { item in Self.entry(for: item, in: store) } }
+            .sink { SharedClipboard.shared.update($0) }
+            .store(in: &subscriptions)
+    }
+
+    private static func entry(for item: ClipItem, in store: ClipStore) -> SharedClipboard.Entry {
+        let content: SharedClipboard.Entry.Content
+        switch item.kind {
+        case .text:
+            content = .text(item.text)
+        case .image:
+            if let url = store.blobURL(for: item, type: NSPasteboard.PasteboardType.png.rawValue) {
+                content = .image(url, item.imageSize ?? .zero)
+            } else {
+                content = .text("Image")
+            }
+        case .files:
+            content = .files(item.fileURLs ?? [])
+        }
+        return SharedClipboard.Entry(id: item.id, content: content, date: item.date)
     }
 
     /// A new screenshot goes on the clipboard, ready to paste, and into the history.

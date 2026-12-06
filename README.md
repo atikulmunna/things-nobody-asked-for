@@ -37,6 +37,9 @@ copied. Click an item, or move with ↑↓ and press ↩, and it's pasted where 
 
 - Text, rich text, images and files, newest first. Copying the same thing again moves it to the top.
 - **Pin** items (⌘P) to keep them through Clear History, the history limit and restarts.
+- As on Windows, history is cleared when the Mac restarts; pinned items stay. Settings can keep it
+  instead. Quitting or updating macToys keeps it.
+- Glass Notch's clipboard shows this same history: deleting or clearing in either place is the same list.
 - **Search** by typing as soon as the panel opens. **⇧↩** pastes without formatting, **⌘1–⌘9**
   pastes the first nine items, **⌘⌫** deletes one.
 - **Emoji** (⌃⌥E, or ⇥ in the panel): search by name or keyword, browse by category with recent ones
@@ -44,7 +47,7 @@ copied. Click an item, or move with ↑↓ and press ↩, and it's pasted where 
 - **Screenshots**, as on Windows: every screenshot is still saved and is also copied, ready to
   paste. macOS writes a screenshot only once its floating thumbnail goes away, so Settings can turn
   the thumbnail off.
-- Items that password managers mark as concealed are never recorded. History stays on this Mac.
+- Passwords are never recorded (password managers mark them as secret), though ⌘V still pastes them. History stays on this Mac.
 
 ## Glass Notch
 
@@ -64,7 +67,8 @@ Liquid Glass that springs out of the hardware notch when you hover it. Three loo
   Glass Notch turns this off.
 - **Calls** in WhatsApp, FaceTime, Zoom, Teams, Slack, Discord, Telegram, Meet and others: the app's
   icon and a call timer in the notch, plus mute and end call.
-- **Clipboard**: recent text, images and files as glass cards. Click one to paste it where you're typing.
+- **Clipboard**: Clipboard History's items as glass cards (or a short list of its own while Clipboard
+  History is off). Click one to paste it where you're typing; clearing here clears Clipboard History too.
 - **Claude Code**: what each session is doing (thinking, editing, running, reading, searching), its
   steps and files edited, a little pixel character in the notch while it works, and your 5-hour and
   weekly usage limits.
@@ -131,7 +135,7 @@ numbers to Glass Notch. No credentials are read.
 
 ## Install
 
-Download `macToys-1.0.4.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.4),
+Download `macToys-1.0.5.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.5),
 open it and drag macToys into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then

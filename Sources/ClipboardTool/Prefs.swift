@@ -56,7 +56,7 @@ final class Prefs: ObservableObject {
         // Demo and test runs keep their settings apart from the real ones.
         defaults = Demo.isIsolated ? UserDefaults(suiteName: "io.github.atikulmunna.glassclip.demo")! : ToolStore.defaults
         defaults.register(defaults: [
-            "autoPaste": true, "copyScreenshots": true, "historyLimit": 50, "persistHistory": true, "position": PanelPosition.caret.rawValue,
+            "autoPaste": true, "copyScreenshots": true, "historyLimit": 50, "persistHistory": false, "position": PanelPosition.caret.rawValue,
         ])
         hotKey = defaults.data(forKey: "hotKey").flatMap { try? JSONDecoder().decode(KeyCombo.self, from: $0) }
             ?? .default

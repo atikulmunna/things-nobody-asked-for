@@ -194,6 +194,12 @@ final class AgentMonitor: ObservableObject {
                 self?.completion = nil
             }
         }
+        if notchTracing {
+            let working = result.filter(\.isWorking).map(\.title)
+            if working != sessions.filter(\.isWorking).map(\.title) {
+                notchTrace("agents: working: \(working.isEmpty ? "none" : working.joined(separator: ", "))")
+            }
+        }
         if result != sessions { sessions = result }
     }
 }
@@ -213,7 +219,13 @@ final class TranscriptScanner: @unchecked Sendable {
         var steps = 0
         var editedFiles = Set<String>()
         var sawEntry = false
+        /// Timestamp of the last user or assistant entry. Claude Code also appends bookkeeping
+        /// (costs, routes, titles), even as it quits, so the file's date says little.
+        var lastEntry: String?
     }
+
+    /// Project folders that have had a Claude Code process in them since launch.
+    private var seenRunning = Set<String>()
 
     private var states: [URL: FileState] = [:]
     private let window: TimeInterval = 20 * 60
@@ -272,6 +284,8 @@ final class TranscriptScanner: @unchecked Sendable {
             }
         }
 
+        let running = ClaudeProcesses.projectFolders()
+        seenRunning.formUnion(running)
         var sessions: [AgentSession] = []
         var live = Set<URL>()
         for (id, entry) in newest {
@@ -284,7 +298,8 @@ final class TranscriptScanner: @unchecked Sendable {
                 state.modified = entry.modified
             }
             guard state.sawEntry else { continue }
-            sessions.append(session(id: id, state: state, now: now))
+            sessions.append(session(id: id, state: state, now: now,
+                                    folder: entry.url.deletingLastPathComponent().lastPathComponent, running: running))
         }
         states = states.filter { live.contains($0.key) }
 
@@ -318,18 +333,32 @@ final class TranscriptScanner: @unchecked Sendable {
         return nil
     }
 
-    private func session(id: String, state: FileState, now: Date) -> AgentSession {
+    private func session(id: String, state: FileState, now: Date, folder: String, running: Set<String>) -> AgentSession {
         let project = state.cwd.map { ($0 as NSString).lastPathComponent } ?? "Claude Code"
         var phase = state.phase
         var action = state.action
-        // A working session whose transcript has gone quiet for a long time is shown as idle.
-        if phase.isWorking, now.timeIntervalSince(state.modified) > 10 * 60 {
+        let quiet = now.timeIntervalSince(state.lastEntry.flatMap(Self.date) ?? state.modified)
+        // Working only while Claude Code runs in that folder. Sessions that can't be matched to a
+        // process (the desktop app, say) get a minute since their last entry instead. And any
+        // session quiet for a long time is idle: it was closed mid-task, or is stuck.
+        let closed = !running.contains(folder) && (seenRunning.contains(folder) || quiet > 60)
+        if phase.isWorking, closed || quiet > 10 * 60 {
             phase = .idle
             action = "Idle"
         }
         return AgentSession(id: id, title: state.title ?? project, project: project, model: state.model,
                             phase: phase, action: action, steps: state.steps,
                             filesEdited: state.editedFiles.count, updated: state.modified)
+    }
+
+    private static let timestampFormat: ISO8601DateFormatter = {
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return format
+    }()
+
+    private static func date(_ timestamp: String) -> Date? {
+        timestampFormat.date(from: timestamp) ?? ISO8601DateFormatter().date(from: timestamp)
     }
 
     // MARK: Incremental reading
@@ -382,6 +411,7 @@ final class TranscriptScanner: @unchecked Sendable {
               object["isSidechain"] as? Bool != true, object["isMeta"] as? Bool != true else { return }
 
         state.sawEntry = true
+        if let timestamp = object["timestamp"] as? String { state.lastEntry = timestamp }
         if let cwd = object["cwd"] as? String { state.cwd = cwd }
         let message = object["message"] as? [String: Any] ?? [:]
         let blocks = message["content"] as? [[String: Any]] ?? []
@@ -454,5 +484,42 @@ extension AgentSession {
         guard let family = parts.first else { return model }
         let version = parts.dropFirst().prefix(while: { $0.allSatisfy(\.isNumber) && $0.count <= 2 }).joined(separator: ".")
         return family.capitalized + (version.isEmpty ? "" : " " + version)
+    }
+}
+
+/// Running Claude Code processes, by the project folder their transcripts go to.
+enum ClaudeProcesses {
+    /// Project folder names (as under ~/.claude/projects) of every running `claude` process.
+    static func projectFolders() -> Set<String> {
+        let capacity = proc_listallpids(nil, 0)
+        guard capacity > 0 else { return [] }
+        var pids = [pid_t](repeating: 0, count: Int(capacity) + 64)
+        let count = pids.withUnsafeMutableBytes { proc_listallpids($0.baseAddress, Int32($0.count)) }
+        guard count > 0 else { return [] }
+        var folders = Set<String>()
+        var name = [CChar](repeating: 0, count: 256)
+        var path = [CChar](repeating: 0, count: 4096)
+        for pid in pids.prefix(Int(count)) where pid > 0 {
+            // The native install runs a file named after its version (…/claude/versions/2.1.337), so
+            // the process is called "2.1.337": check the path of anything called that or "claude".
+            guard proc_name(pid, &name, UInt32(name.count)) > 0 else { continue }
+            let short = String(cString: name)
+            guard short.lowercased() == "claude" || short.allSatisfy({ $0.isNumber || $0 == "." }),
+                  proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { continue }
+            let executable = String(cString: path)
+            guard executable.hasSuffix("/claude") || executable.contains("/claude/versions/") else { continue }
+            var info = proc_vnodepathinfo()
+            let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+            guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { continue }
+            let cwd = withUnsafeBytes(of: info.pvi_cdir.vip_path) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
+            folders.insert(folderName(for: cwd))
+        }
+        return folders
+    }
+
+    /// Claude Code names a project's folder after its directory, every character other than an
+    /// ASCII letter or digit turned into "-": /Users/me/My App → -Users-me-My-App.
+    static func folderName(for path: String) -> String {
+        String(path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
     }
 }
