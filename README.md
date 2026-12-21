@@ -52,7 +52,7 @@ copied. Click an item, or move with ↑↓ and press ↩, and it's pasted where 
 ## Glass Notch
 
 <p align="center">
-  <img src="docs/glass-notch.gif" width="760" alt="Glass Notch: now playing with the water-drop play/pause and the wave seek bar, clipboard history, Claude Code activity, and screenshots with Capture Area">
+  <img src="docs/glass-notch.gif" width="760" alt="Glass Notch: now playing with the water-drop play/pause and the wave seek bar, clipboard history, Claude Code activity, and screenshots with Capture Area and Capture Text, on glass that moves like water">
 </p>
 
 Liquid Glass that springs out of the hardware notch when you hover it. Three looks: Waterdrop
