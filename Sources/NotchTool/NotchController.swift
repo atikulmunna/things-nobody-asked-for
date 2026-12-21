@@ -81,6 +81,12 @@ final class NotchController {
             .sink { [weak self] _ in self?.refreshActivity() }
             .store(in: &bag)
         // Pages refresh while they are on screen.
+        model.$tab.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in
+                guard let self, self.model.phase == .expanded else { return }
+                self.model.touch(.page)
+            }
+            .store(in: &bag)
         model.$tab.combineLatest(model.$phase)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] tab, phase in
@@ -110,6 +116,9 @@ final class NotchController {
         clipboard.start()
         agents.start()
         usage.start()
+        nowPlaying.onSilenceFailed = { [weak self] _ in
+            self?.showToast(symbol: "speaker.badge.exclamationmark.fill", text: "Can’t silence", success: false)
+        }
         calls.onToast = { [weak self] symbol, text, success in
             self?.showToast(symbol: symbol, text: text, success: success)
         }
@@ -127,6 +136,7 @@ final class NotchController {
         }
         if let raw = env["GLASSNOTCH_TAB"], let tab = NotchTab(rawValue: raw) { model.tab = tab }
         if env["GLASSNOTCH_BACKDROP"] != nil { showDebugBackdrop() }
+        if notchTracing { listenForTestCommands() }
         if let demo = env["GLASSNOTCH_DEMO"] { demo == "tour" ? startTour() : startDemo() }
     }
 
@@ -197,6 +207,59 @@ final class NotchController {
         }) {
             monitors.append(monitor)
         }
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel, handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.handleSwipe(event) ?? false } ? nil : event
+        }) {
+            monitors.append(monitor)
+        }
+    }
+
+    // MARK: - Two-finger swipe between players
+
+    private var swipe = CGSize.zero
+    private var swipeDone = false
+    /// Points the fingers travel before the next player comes in.
+    private static let swipeDistance: CGFloat = 45
+
+    /// Swiping sideways on the notch, open or not, shows the next or previous player. True when the
+    /// event was used.
+    private func handleSwipe(_ event: NSEvent) -> Bool {
+        guard event.window === panel, event.hasPreciseScrollingDeltas else { return false }
+        let onMusic = model.phase == .expanded ? model.tab == .media && calls.call == nil
+            : model.activity == .music || model.activity == .musicAndAgent
+        guard onMusic, nowPlaying.players.count > 1 else { return false }
+        // The glide after the fingers lift isn't part of the swipe.
+        guard event.momentumPhase.isEmpty else { return true }
+
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+            swipe = .zero
+            swipeDone = false
+        }
+        // Follow the fingers whichever way the "Natural scrolling" setting turns the numbers.
+        let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
+        swipe.width += event.scrollingDeltaX * sign
+        swipe.height += event.scrollingDeltaY * sign
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { model.swipeOffset = 0 }
+            if model.slosh.held != 0 { model.touch(.release(model.slosh.held)) }
+            return true
+        }
+        let sideways = abs(swipe.width) > abs(swipe.height) * 1.3
+        guard !swipeDone else { return true }
+        if sideways, abs(swipe.width) >= Self.swipeDistance {
+            swipeDone = true
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { model.swipeOffset = 0 }
+            // Fingers to the left bring in the next one from the right, like pages.
+            nowPlaying.switchPlayer(swipe.width < 0 ? .forward : .backward)
+            model.touch(.push(swipe.width < 0 ? -1 : 1))
+            if prefs.haptics {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+        } else if sideways {
+            model.swipeOffset = swipe.width * 0.3
+            model.lean(swipe.width * 0.22)
+        }
+        return true
     }
 
     /// The area that keeps the notch open (or opens it), in screen coordinates.
@@ -361,7 +424,17 @@ final class NotchController {
             glassOffTask = nil
             model.glassActive = true
         }
+        if phase == .expanded {
+            nowPlaying.notchOpened()
+            model.touch(.open)
+        } else if model.phase == .expanded {
+            model.touch(.close)
+        }
         withAnimation(animation) { model.phase = phase }
+        if phase == .collapsed {
+            model.swipeOffset = 0
+            nowPlaying.notchClosed()
+        }
         if phase == .collapsed {
             glassOffTask?.cancel()
             glassOffTask = Task { @MainActor [weak self] in
@@ -418,6 +491,38 @@ final class NotchController {
     }
 
     // MARK: - Debug aids
+
+    /// Draws the notch's own view into a PNG (no screen recording; the glass effect is left out).
+    private func saveSnapshot(to path: String) {
+        guard let view = panel.contentView, let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: picture)
+        try? picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+
+    /// With `GLASSNOTCH_TRACE=1`: "next", "previous", "silence", "open", "close", "slosh" and "push" sent as distributed
+    /// notifications named `macToys.notch.test`, to test players without a trackpad.
+    private func listenForTestCommands() {
+        observers.append(DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("macToys.notch.test"), object: nil, queue: .main) { [weak self] note in
+            let command = note.object as? String ?? ""
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                switch command {
+                case "next": self.nowPlaying.switchPlayer(.forward)
+                case "previous": self.nowPlaying.switchPlayer(.backward)
+                case "silence": self.nowPlaying.toggleSilence()
+                case "open": self.model.tab = .media; self.nowPlaying.notchOpened()
+                case "close": self.nowPlaying.notchClosed()
+                case "slosh": self.model.touch(.open)
+                case "push": self.model.touch(.push(-1))
+                case let command where command.hasPrefix("snapshot "): self.saveSnapshot(to: String(command.dropFirst(9)))
+                default: break
+                }
+                let service = self.nowPlaying
+                notchTrace("test \(command): showing \(service.info.bundleID ?? "nothing"), playing \(service.info.playing), controllable \(service.canControl), silenced \(service.isSilenced)")
+            }
+        })
+    }
 
     /// `GLASSNOTCH_DEMO=1`: opens and closes the notch on a loop.
     private func startDemo() {

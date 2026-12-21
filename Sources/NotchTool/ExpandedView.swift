@@ -53,7 +53,7 @@ struct ExpandedView: View {
             if let call = calls.call {
                 CallPage(calls: calls, call: call)
             } else {
-                MediaPage(nowPlaying: nowPlaying, namespace: namespace)
+                MediaPage(model: model, nowPlaying: nowPlaying, namespace: namespace)
             }
         case .clipboard: ClipboardPage(clipboard: clipboard)
         case .agents: AgentsPage(model: model, agents: agents, usage: usage)
@@ -74,6 +74,16 @@ struct ExpandedView: View {
                 CallButton(symbol: "phone.down.fill", foreground: .white,
                            background: Color(red: 1, green: 0.27, blue: 0.25), help: "End call",
                            action: calls.endCall)
+            }
+        case .media where !nowPlaying.canControl:
+            // macOS gives play, skip and seek to its current player only; this one can be silenced.
+            HStack(spacing: 5) {
+                IconButton(symbol: nowPlaying.isSilenced ? "speaker.wave.2.fill" : "speaker.slash.fill", pointSize: 13, box: 30,
+                           filled: true, bounceOnTap: true, action: nowPlaying.toggleSilence)
+                    .help(nowPlaying.isSilenced ? "Turn the sound back on" : "Silence \(nowPlaying.sourceName ?? "this app")")
+                IconButton(symbol: "arrow.up.forward.app.fill", pointSize: 13.5, box: 30, filled: true,
+                           action: nowPlaying.openSourceApp)
+                    .help("Open \(nowPlaying.sourceName ?? "the app") to pause it")
             }
         case .media:
             let info = nowPlaying.info

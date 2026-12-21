@@ -8,6 +8,8 @@ struct NotchShape: Shape {
     /// When false the path is left open along the top edge, for stroking a rim that does not
     /// draw a line across the top of the screen.
     var closed = true
+    /// Splits the straight edges into short pieces, so they can bend (see `SloshPose`).
+    var bendable = false
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(topRadius, bottomRadius) }
@@ -24,25 +26,35 @@ struct NotchShape: Shape {
         let k: CGFloat = 0.58
 
         var p = Path()
+        func edge(to end: CGPoint) {
+            if bendable, let start = p.currentPoint {
+                let pieces = max(2, Int(max(abs(end.x - start.x), abs(end.y - start.y)) / 7))
+                for i in 1..<pieces {
+                    let f = CGFloat(i) / CGFloat(pieces)
+                    p.addLine(to: CGPoint(x: start.x + (end.x - start.x) * f, y: start.y + (end.y - start.y) * f))
+                }
+            }
+            p.addLine(to: end)
+        }
         p.move(to: CGPoint(x: r.minX, y: r.minY))
 
         // Top-left flare (concave).
         p.addCurve(to: CGPoint(x: r.minX + t, y: r.minY + t),
                    control1: CGPoint(x: r.minX + t * k, y: r.minY),
                    control2: CGPoint(x: r.minX + t, y: r.minY + t * (1 - k)))
-        p.addLine(to: CGPoint(x: r.minX + t, y: r.maxY - b))
+        edge(to: CGPoint(x: r.minX + t, y: r.maxY - b))
 
         // Bottom-left corner.
         p.addCurve(to: CGPoint(x: r.minX + t + b, y: r.maxY),
                    control1: CGPoint(x: r.minX + t, y: r.maxY - b * (1 - k)),
                    control2: CGPoint(x: r.minX + t + b * (1 - k), y: r.maxY))
-        p.addLine(to: CGPoint(x: r.maxX - t - b, y: r.maxY))
+        edge(to: CGPoint(x: r.maxX - t - b, y: r.maxY))
 
         // Bottom-right corner.
         p.addCurve(to: CGPoint(x: r.maxX - t, y: r.maxY - b),
                    control1: CGPoint(x: r.maxX - t - b * (1 - k), y: r.maxY),
                    control2: CGPoint(x: r.maxX - t, y: r.maxY - b * (1 - k)))
-        p.addLine(to: CGPoint(x: r.maxX - t, y: r.minY + t))
+        edge(to: CGPoint(x: r.maxX - t, y: r.minY + t))
 
         // Top-right flare (concave).
         p.addCurve(to: CGPoint(x: r.maxX, y: r.minY),
@@ -60,6 +72,7 @@ struct LiquidNotchShape: Shape {
     var collapsedHeight: CGFloat
     var expandedHeight: CGFloat
     var closed = true
+    var slosh = SloshPose.still
 
     static let closedRadii = (top: CGFloat(6), bottom: CGFloat(13))
     static let openRadii = (top: CGFloat(12), bottom: CGFloat(26))
@@ -73,6 +86,7 @@ struct LiquidNotchShape: Shape {
 
     func path(in rect: CGRect) -> Path {
         let r = Self.radii(height: rect.height, collapsedHeight: collapsedHeight, expandedHeight: expandedHeight)
-        return NotchShape(topRadius: r.top, bottomRadius: r.bottom, closed: closed).path(in: rect)
+        let outline = NotchShape(topRadius: r.top, bottomRadius: r.bottom, closed: closed, bendable: slosh != .still).path(in: rect)
+        return slosh.moved(outline, in: rect)
     }
 }

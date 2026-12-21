@@ -56,12 +56,18 @@ copied. Click an item, or move with ↑↓ and press ↩, and it's pasted where 
 </p>
 
 Liquid Glass that springs out of the hardware notch when you hover it. Three looks: Waterdrop
-(lensing glass over frost), Frosted and Clear.
+(lensing glass over as much frost as you like, or none), Frosted and Clear. Waterdrop moves like the
+water it looks like: it sags as it opens, sloshes when you swipe, and shivers when the pause drop
+lands on the cover.
 
 - **Now playing** for any app, browsers included: artwork, controls and a seek bar that flows like a
   sound wave while music plays. Click the cover to play or pause (a Liquid Glass button shows on it),
   ⟲15 and 15⟳ jump 15 seconds, and the app badge on the cover opens the player. While audio plays,
   the closed notch shows the artwork and an equalizer.
+- **Several apps playing?** Swipe the notch sideways with two fingers (or click the dots) to switch
+  between them. The closed notch shows the one you can hear. macOS lets macToys pause only the app
+  that started playing last, so the others get a silence button instead: it cuts that app's sound
+  until you tap it again, while the app itself keeps playing.
 - Firefox shares a video's length only after it's paused or resumed, so Glass Notch pauses and
   resumes it once when a video starts (about 0.15 s) and the seek bar shows right away. Settings ›
   Glass Notch turns this off.
@@ -125,7 +131,8 @@ macToys asks for what the tools need in System Settings › Privacy & Security. 
   Clipboard History and Glass Notch, pinning windows, ending calls.
 - **Screen & System Audio Recording**: Always on Top's live view, and Glass Notch's Capture Area and
   Capture Text. The live view is drawn on screen only, never recorded or saved.
-- Asked when first needed: the **Desktop** folder (screenshots), and **Automation** for Xcode (Xcode
+- Asked when first needed: **audio** access if macOS wants it for silencing an app (nothing is recorded
+  or listened to), the **Desktop** folder (screenshots), and **Automation** for Xcode (Xcode
   Terminal) and Finder (the stats widget moving desktop icons).
 
 macToys doesn't connect to the internet and collects nothing. Clipboard history stays on this Mac in
@@ -135,7 +142,7 @@ numbers to Glass Notch. No credentials are read.
 
 ## Install
 
-Download `macToys-1.0.5.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.5),
+Download `macToys-1.0.6.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.6),
 open it and drag macToys into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then
@@ -172,7 +179,10 @@ with macToys for the same shortcuts and the notch.
   nothing on other Spaces, so while the window is on another Space the view is fed by the older
   `CGWindowListCreateImage`, 12 times a second.
 - **Glass Notch**'s now playing comes from [MediaRemoteAdapter](https://github.com/ungive/mediaremote-adapter),
-  since MediaRemote is restricted for apps on recent macOS. Calls come from Core Audio (which app is
+  since MediaRemote is restricted for apps on recent macOS. It follows only macOS's current player, so
+  a second helper (`Helpers/MediaRemotePlayers.m`) lists them all. Commands can't be aimed at the
+  others: macOS drops the target unless the sender has an Apple-only entitlement. Silencing uses a
+  muted Core Audio process tap, whose audio is never read. Calls come from Core Audio (which app is
   using the microphone), Claude Code activity from the session transcripts in `~/.claude*/projects`,
   and temperatures from the SMC, as macmon and Stats read them.
 - **Xcode Terminal** is [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) running your login
@@ -202,7 +212,7 @@ Debug switches (environment variables), e.g.
 | `GLASSCLIP_DEMO=1`, `GLASSCLIP_OPEN=1\|emoji` | Sample clipboard history; open the panel at launch |
 | `GLASSNOTCH_PIN=expanded`, `GLASSNOTCH_TAB=media\|clipboard\|agents\|screenshots`, `GLASSNOTCH_DEMO=1\|tour` | Freeze the notch open on a page; demo loops |
 | `GLASSNOTCH_DROP_DURATION=1`, `GLASSNOTCH_SHOW_ACTIONS=1` | Act like a player that never streams its length; show the cover's play/pause without hovering |
-| `GLASSNOTCH_TRACE=1`, `GLASSNOTCH_IGNORE_FULLSCREEN=1` | Log calls, the stats widget pausing and now playing; keep live activities in the notch in full screen |
+| `GLASSNOTCH_TRACE=1`, `GLASSNOTCH_IGNORE_FULLSCREEN=1` | Log calls, players, silencing, the stats widget pausing and now playing, and accept test commands (`listenForTestCommands`); keep live activities in the notch in full screen |
 | `GLASSPIN_PIN=<window id>`, `GLASSPIN_TRACE=1` | Pin a window at launch; log pins and capture |
 | `GLASSTERM_OPEN=1`, `GLASSTERM_TYPE="ls"`, `GLASSTERM_TRACE=1` | Open the terminal on Xcode at launch and type a command |
 

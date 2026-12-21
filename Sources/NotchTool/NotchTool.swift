@@ -75,7 +75,7 @@ public final class NotchTool: Tool {
             item.state = prefs.glassStyle == style ? .on : .off
             glassMenu.addItem(item)
         }
-        let frostLevels: [(String, Double)] = GlassSupport.liquidGlass ? [("Light", 0.7), ("Medium", 0.88), ("Full", 1.0)] : []
+        let frostLevels: [(String, Double)] = GlassSupport.liquidGlass ? [("None", 0), ("Light", 0.7), ("Medium", 0.88), ("Full", 1.0)] : []
         if !frostLevels.isEmpty {
             glassMenu.addItem(.separator())
             let frostTitle = NSMenuItem(title: "Frost (Waterdrop)", action: nil, keyEquivalent: "")
@@ -118,6 +118,15 @@ public final class NotchTool: Tool {
         }
         delayItem.submenu = delayMenu
         menu.addItem(delayItem)
+
+        let silenced = controller?.nowPlaying.silencedApps ?? []
+        if !silenced.isEmpty { menu.addItem(.separator()) }
+        for app in silenced {
+            let item = NSMenuItem(title: "Turn \(app.name)’s Sound Back On", action: #selector(restoreSound(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = app.pid
+            menu.addItem(item)
+        }
 
         menu.addItem(.separator())
         if let usage = controller?.usage {
@@ -164,6 +173,10 @@ public final class NotchTool: Tool {
     @objc private func toggleKeepIconsClear() { prefs.keepIconsClear.toggle() }
     @objc private func showWelcome() { welcome.show() }
 
+    @objc private func restoreSound(_ sender: NSMenuItem) {
+        if let pid = sender.representedObject as? Int { controller?.nowPlaying.restoreSound(pid: pid) }
+    }
+
     @objc private func toggleUsage() {
         guard let usage = controller?.usage else { return }
         if usage.isConnected { usage.disconnect() } else { usage.connect() }
@@ -185,7 +198,7 @@ struct NotchSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Glass") {
+            Section {
                 if GlassSupport.liquidGlass {
                     Picker("Look", selection: $prefs.glassStyle) {
                         ForEach(GlassStyle.allCases) { Text($0.title).tag($0) }
@@ -193,6 +206,7 @@ struct NotchSettingsView: View {
                     .pickerStyle(.segmented)
                     if prefs.glassStyle == .waterdrop {
                         Picker("Frost", selection: $prefs.frost) {
+                            Text("None").tag(0.0)
                             Text("Light").tag(0.7)
                             Text("Medium").tag(0.88)
                             Text("Full").tag(1.0)
@@ -206,6 +220,12 @@ struct NotchSettingsView: View {
                     ForEach(NotchTool.delays, id: \.1) { label, value in Text(label).tag(value) }
                 }
                 Toggle("Haptic feedback", isOn: $prefs.haptics)
+            } header: {
+                Text("Glass")
+            } footer: {
+                if prefs.glassStyle == .waterdrop {
+                    Text("Frost keeps text readable. None is bare water, like the pause button: more real, but harder to read over busy windows.")
+                }
             }
 
             Section("In the notch") {
@@ -219,7 +239,7 @@ struct NotchSettingsView: View {
             } header: {
                 Text("Now playing")
             } footer: {
-                Text("Firefox doesn’t share a video’s length and position until it’s paused or resumed, so the seek bar stays empty at first. With this on, Glass Notch pauses and resumes it once (about 0.15 s) when a video starts. Also applies to Zen and LibreWolf.")
+                Text("Firefox doesn’t share a video’s length and position until it’s paused or resumed, so the seek bar stays empty at first. With this on, Glass Notch pauses and resumes it once (about 0.15 s) when a video starts. Also applies to Zen and LibreWolf.\n\nWhen several apps play, swipe the notch sideways with two fingers to switch between them. macOS lets macToys pause only the one that started last; the others can be silenced.")
             }
 
             Section {

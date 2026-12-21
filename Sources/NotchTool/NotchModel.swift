@@ -54,6 +54,31 @@ final class NotchModel: ObservableObject {
     @Published var phase: NotchPhase = .collapsed
     @Published var activity: LiveActivity = .none
     @Published var tab: NotchTab = .media
+    /// How far the player on show has been dragged by a two-finger swipe, in points.
+    @Published var swipeOffset: CGFloat = 0
+    /// The open notch moves like the water it's made of (Waterdrop only).
+    @Published private(set) var slosh = NotchSlosh()
+
+    func touch(_ touch: NotchSlosh.Touch) {
+        guard Prefs.shared.glassStyle == .waterdrop, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            if slosh.held != 0 { slosh.held = 0 }
+            return
+        }
+        let now = Date()
+        slosh.settle(at: now)
+        slosh.held = 0
+        slosh.add(touch, at: now)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(NotchSlosh.duration + 0.02))
+            self?.slosh.settle(at: Date())
+        }
+    }
+
+    /// Fingers lean the water by this much for as long as they hold it.
+    func lean(_ amount: CGFloat) {
+        guard Prefs.shared.glassStyle == .waterdrop, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        slosh.held = amount
+    }
     /// Session shown on the Agents page (nil: the most relevant one).
     @Published var selectedAgentID: String?
     /// The glass layer is rendered only while it is (or is about to be) visible.

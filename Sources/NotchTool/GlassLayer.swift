@@ -27,6 +27,7 @@ struct GlassLayer: NSViewRepresentable {
     var collapsedHeight: CGFloat
     var expandedHeight: CGFloat
     var active: Bool
+    var slosh = SloshPose.still
 
     func makeNSView(context: Context) -> NSView {
         if #available(macOS 26, *), !GlassSupport.forceFallback { return NotchGlassView() }
@@ -37,6 +38,7 @@ struct GlassLayer: NSViewRepresentable {
         guard let view = view as? NotchGlassBacking else { return }
         view.configure(style: style, frost: frost, tint: tint, active: active)
         view.setHeights(collapsed: collapsedHeight, expanded: expandedHeight)
+        if #available(macOS 26, *), let view = view as? NotchGlassView { view.slosh = slosh }
     }
 }
 
@@ -119,6 +121,8 @@ final class NotchGlassView: NSView, NotchGlassBacking {
     private var collapsedHeight: CGFloat = 24
     private var expandedHeight: CGFloat = 96
     private var style: GlassStyle?
+    /// Bends the outline, so the lens refracts along the moving edge.
+    var slosh = SloshPose.still { didSet { if slosh != oldValue { needsLayout = true } } }
 
     private static let trace = ProcessInfo.processInfo.environment["GLASSNOTCH_TRACE"] != nil
     /// Lens strength; slightly below 1 so its edge light is not glaring.
@@ -219,17 +223,25 @@ final class NotchGlassView: NSView, NotchGlassBacking {
         defer { CATransaction.commit() }
 
         if let setPath = Self.setPath {
-            lensView.frame = bounds
+            // Moving water leaves its frame: give the glass room on every side but the top.
+            let room = slosh == .still ? 0 : SloshPose.reach
+            let frame = CGRect(x: -room, y: -room, width: size.width + 2 * room, height: size.height + room)
+            lensView.frame = frame
             lensView.cornerRadius = 0
-            frostView.frame = bounds
+            frostView.frame = frame
             frostView.cornerRadius = 0
-            let lensPath = flipped(Self.hanging(in: bounds, top: t, bottom: b, lift: Self.topLift), height: size.height)
-            let frostPath = frostInset
-                ? flipped(Self.hanging(in: innerRect, top: t + side, bottom: max(0, b - side), lift: Self.topLift),
-                          height: size.height)
-                : lensPath
+            func outline(_ rect: CGRect, top: CGFloat, bottom: CGFloat) -> CGPath {
+                let path = flipped(Self.hanging(in: rect, top: top, bottom: bottom, lift: Self.topLift, slosh: slosh, reference: bounds),
+                                   height: size.height)
+                guard room > 0 else { return path }
+                var shift = CGAffineTransform(translationX: room, y: room)
+                return path.copy(using: &shift) ?? path
+            }
+            let lensPath = outline(bounds, top: t, bottom: b)
+            let frostPath = frostInset ? outline(innerRect, top: t + side, bottom: max(0, b - side)) : lensPath
             setPath(lensView, Self.setPathSelector, lensPath)
-            bottomShade.frame = CGRect(x: 0, y: 0, width: size.width, height: min(size.height, Self.bottomShadeHeight))
+            bottomShade.frame = CGRect(x: 0, y: max(0, room - max(0, slosh.belly)), width: frame.width,
+                                       height: min(size.height, Self.bottomShadeHeight) + max(0, slosh.belly))
             setPath(frostView, Self.setPathSelector, frostPath)
             return
         }
@@ -251,9 +263,12 @@ final class NotchGlassView: NSView, NotchGlassBacking {
     }
 
     /// The notch outline (drawn top-down) with its top edge pushed `lift` points above the rect.
-    private static func hanging(in rect: CGRect, top: CGFloat, bottom: CGFloat, lift: CGFloat) -> CGPath {
+    /// `reference` is the whole notch, so the frost inside moves together with the lens around it.
+    private static func hanging(in rect: CGRect, top: CGFloat, bottom: CGFloat, lift: CGFloat,
+                                slosh: SloshPose, reference: CGRect) -> CGPath {
         let path = CGMutablePath()
-        path.addPath(NotchShape(topRadius: top, bottomRadius: bottom, closed: false).path(in: rect).cgPath)
+        let outline = NotchShape(topRadius: top, bottomRadius: bottom, closed: false, bendable: slosh != .still).path(in: rect)
+        path.addPath(slosh.moved(outline, in: reference).cgPath)
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY - lift))
         path.addLine(to: CGPoint(x: rect.minX, y: rect.minY - lift))
         path.closeSubpath()

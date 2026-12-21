@@ -48,13 +48,15 @@ cp Vendor/mediaremote-adapter/LICENSE "$APP/Contents/Resources/MediaRemoteAdapte
 ditto Vendor/mediaremote-adapter/MediaRemoteAdapter.framework "$APP/Contents/Frameworks/MediaRemoteAdapter.framework"
 clang -dynamiclib -fobjc-arc -O2 -mmacosx-version-min=14.0 "${CLANG_ARCH_FLAGS[@]}" -framework Foundation \
   -o "$APP/Contents/Frameworks/MediaRemoteSeek.dylib" Helpers/MediaRemoteSeek.m
+clang -dynamiclib -fobjc-arc -O2 -mmacosx-version-min=14.0 "${CLANG_ARCH_FLAGS[@]}" -framework Foundation \
+  -o "$APP/Contents/Frameworks/MediaRemotePlayers.dylib" Helpers/MediaRemotePlayers.m
 
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
   # Distribution signature: nested code first, hardened runtime, secure timestamp.
   codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" \
     "$APP/Contents/Frameworks/MediaRemoteAdapter.framework"
   codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" \
-    "$APP/Contents/Frameworks/MediaRemoteSeek.dylib"
+    "$APP/Contents/Frameworks/MediaRemoteSeek.dylib" "$APP/Contents/Frameworks/MediaRemotePlayers.dylib"
   codesign --force --options runtime --timestamp --entitlements Resources/macToys.entitlements \
     --sign "$SIGN_IDENTITY" "$APP"
 else
@@ -63,6 +65,7 @@ else
   # (Accessibility, Screen Recording, Automation, folders) survive rebuilds and updates.
   codesign --force --sign - "$APP/Contents/Frameworks/MediaRemoteAdapter.framework"
   codesign --force --sign - "$APP/Contents/Frameworks/MediaRemoteSeek.dylib"
+  codesign --force --sign - "$APP/Contents/Frameworks/MediaRemotePlayers.dylib"
   codesign --force --sign - --requirements "=designated => identifier \"$BUNDLE_ID\"" "$APP"
 fi
 codesign --verify --deep --strict "$APP"

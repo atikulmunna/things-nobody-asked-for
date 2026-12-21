@@ -4,58 +4,65 @@ import UniformTypeIdentifiers
 // MARK: - Now playing
 
 struct MediaPage: View {
+    @ObservedObject var model: NotchModel
     @ObservedObject var nowPlaying: NowPlayingService
     let namespace: Namespace.ID
 
     private let artworkSize: CGFloat = 52
     @State private var coverHovering = false
+    @State private var drop = DropMotion()
+    /// The cover gives a little when the drop lands on it.
+    @State private var coverDips = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Debug aid (`GLASSNOTCH_SHOW_ACTIONS=1`): show the cover's play/pause without hovering.
     private static let alwaysShowCoverButton = ProcessInfo.processInfo.environment["GLASSNOTCH_SHOW_ACTIONS"] != nil
 
     var body: some View {
         let info = nowPlaying.info
+        let silenced = nowPlaying.isSilenced
+        // A player macOS won't let us pause can be silenced instead; paused, there's nothing to do.
+        let coverActs = info.hasContent && (nowPlaying.canControl || info.playing || silenced)
+        let coverSymbol = nowPlaying.canControl ? (info.playing ? "pause.fill" : "play.fill")
+            : silenced ? "speaker.wave.2.fill" : "speaker.slash.fill"
         HStack(spacing: 12) {
             // The cover plays and pauses; the player's badge in its corner opens the player.
-            Button(action: nowPlaying.togglePlayPause) {
+            Button(action: nowPlaying.canControl ? nowPlaying.togglePlayPause : nowPlaying.toggleSilence) {
                 ArtworkView(image: nowPlaying.artwork, size: artworkSize, cornerRadius: 13,
                             animatedFallback: info.hasContent, playing: info.playing)
                     .matchedGeometryEffect(id: "artwork", in: namespace)
                     .overlay {
-                        // Liquid Glass play/pause: always there while paused, on hover while playing.
-                        if info.hasContent && (coverHovering || !info.playing || Self.alwaysShowCoverButton) {
-                            Image(systemName: info.playing ? "pause.fill" : "play.fill")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.white)
-                                .shadow(color: .black.opacity(0.35), radius: 1.5, y: 0.5)
-                                .contentTransition(.symbolEffect(.replace))
-                                .offset(x: info.playing ? 0 : 1)
-                                .frame(width: 28, height: 28)
-                                .background {
-                                    // A water drop on the cover: just the Waterdrop lens, no frost, so
-                                    // the cover (and its animation) shows through, bent at the edges.
-                                    ShapedGlass(shape: Circle(), frostInset: nil)
-                                        .environment(\.glassLook, GlassLook(style: .waterdrop, frost: 0))
-                                }
-                                .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        ZStack {
+                            DropRipples(motion: drop)
+                                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                            // Liquid Glass play/pause: always there while paused, on hover while
+                            // playing, and until it has finished moving after a resume.
+                            if coverActs && (coverHovering || !info.playing || silenced || drop.isMoving || Self.alwaysShowCoverButton) {
+                                WaterDrop(symbol: coverSymbol, motion: drop)
+                                    // A drop falling onto the cover brings its own movement in.
+                                    .transition(.asymmetric(
+                                        insertion: coverHovering ? .scale(scale: 0.6).combined(with: .opacity) : .opacity,
+                                        removal: .scale(scale: 0.6).combined(with: .opacity)))
+                            }
                         }
                     }
+                    .scaleEffect(coverDips ? 0.95 : 1)
                     .animation(.spring(response: 0.3, dampingFraction: 0.75), value: coverHovering)
-                    .animation(.spring(response: 0.3, dampingFraction: 0.75), value: info.playing)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.75), value: coverSymbol)
                     .overlay(alignment: .topLeading) {
-                        if nowPlaying.isMuted {
+                        if nowPlaying.isMuted || silenced {
                             MuteBadge(size: 18)
                                 .offset(x: -5, y: -5)
                                 .transition(.scale(scale: 0.4).combined(with: .opacity))
                         }
                     }
-                    .animation(.spring(response: 0.35, dampingFraction: 0.7), value: nowPlaying.isMuted)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.7), value: nowPlaying.isMuted || silenced)
                     .scaleEffect(nowPlaying.isSkipping ? 0.9 : 1)
                     .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
             }
             .buttonStyle(.plain)
-            .disabled(!info.hasContent)
+            .disabled(!coverActs)
             .trackHover($coverHovering)
-            .help(info.playing ? "Pause" : "Play")
+            .help(nowPlaying.canControl ? (info.playing ? "Pause" : "Play") : silenced ? "Turn the sound back on" : "Silence")
             .overlay(alignment: .bottomTrailing) {
                 if let icon = nowPlaying.sourceIcon {
                     Button(action: nowPlaying.openSourceApp) {
@@ -81,7 +88,7 @@ struct MediaPage: View {
                         .foregroundStyle(.secondary)
                         .padding(.top, 1)
                 }
-                .id(info.title)
+                .id("\(nowPlaying.shownPID ?? 0)|\(info.title)")
                 .transition(.asymmetric(insertion: .push(from: forward ? .trailing : .leading),
                                         removal: .opacity))
                 .opacity(nowPlaying.isSkipping ? 0.4 : 1)
@@ -93,14 +100,76 @@ struct MediaPage: View {
             .frame(height: artworkSize)
             .clipped()
         }
+        .onChange(of: DropTrigger(player: nowPlaying.shownPID, playing: info.playing, hasContent: info.hasContent)) { old, new in
+            // Pausing and resuming move the drop; swiping to a player that's paused doesn't.
+            if old.player == new.player, old.playing != new.playing, new.hasContent { moveDrop(new.playing ? .lifting : .landing) }
+        }
+        .offset(x: model.swipeOffset)
         .frame(maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            if nowPlaying.players.count > 1 {
+                PlayerDots(nowPlaying: nowPlaying).offset(y: 11)
+            }
+        }
         .animation(.spring(response: 0.38, dampingFraction: 0.8), value: nowPlaying.isSkipping)
         .animation(.spring(response: 0.42, dampingFraction: 0.82), value: info.title)
+        .animation(.spring(response: 0.42, dampingFraction: 0.82), value: nowPlaying.shownPID)
+    }
+
+    private struct DropTrigger: Equatable {
+        var player: Int?
+        var playing: Bool
+        var hasContent: Bool
+    }
+
+    private func moveDrop(_ kind: DropMotion.Kind) {
+        guard !reduceMotion else { return }
+        model.touch(kind == .landing ? .dropLanded : .dropLifted)
+        let start = Date()
+        drop = DropMotion(kind: kind, start: start, isMoving: true)
+        Task { @MainActor in
+            if kind == .landing { try? await Task.sleep(for: .milliseconds(90)) }
+            withAnimation(.easeOut(duration: 0.09)) { coverDips = true }
+            try? await Task.sleep(for: .milliseconds(95))
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.42)) { coverDips = false }
+            try? await Task.sleep(for: .seconds(DropMotion.duration - 0.18))
+            // A newer pause or resume keeps going.
+            if drop.start == start {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { drop.isMoving = false }
+            }
+        }
     }
 
     private func subtitle(_ info: NowPlayingInfo) -> String {
         guard info.hasContent else { return "Play something to control it here" }
+        if nowPlaying.isSilenced { return "Silenced · \(nowPlaying.sourceName ?? info.artist)" }
         return info.artist.isEmpty ? (nowPlaying.sourceName ?? " ") : info.artist
+    }
+}
+
+/// One dot per player, the one on show stretched. Swipe with two fingers, or click a dot.
+struct PlayerDots: View {
+    @ObservedObject var nowPlaying: NowPlayingService
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(nowPlaying.players.enumerated()), id: \.element.id) { index, player in
+                let shown = player.pid == nowPlaying.shownPID
+                Button {
+                    let from = nowPlaying.players.firstIndex { $0.pid == nowPlaying.shownPID } ?? 0
+                    nowPlaying.showPlayer(player.pid, from: index > from ? .forward : .backward)
+                } label: {
+                    Capsule()
+                        .fill(Color.primary.opacity(shown ? 0.85 : player.info.playing ? 0.45 : 0.22))
+                        .frame(width: shown ? 13 : 5, height: 5)
+                        .padding(.horizontal, 3)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(player.name ?? player.appID)
+            }
+        }
     }
 }
 
@@ -123,6 +192,7 @@ struct ProgressRow: View {
                              tint: nowPlaying.artworkColor.map { Color(nsColor: $0) } ?? .white) { fraction in
                     nowPlaying.seek(to: fraction * info.duration)
                 }
+                .allowsHitTesting(nowPlaying.canControl)
                 Text(seekable ? "-" + Self.format(max(0, info.duration - elapsed)) : "--:--")
                     .frame(minWidth: 30, alignment: .trailing)
             }

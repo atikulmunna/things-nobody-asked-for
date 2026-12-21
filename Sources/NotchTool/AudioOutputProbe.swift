@@ -43,6 +43,18 @@ enum AudioOutputProbe {
 
     @MainActor private static var bundleIDs: [AudioObjectID: String?] = [:]
 
+    /// The Core Audio processes that play an app's sound: the player's own process and the app's
+    /// helpers. WebKit's process plays for other apps too, so it only counts when it's the player.
+    @MainActor
+    static func processes(pid: Int, appBundleID: String) -> [AudioObjectID] {
+        let families = audioBundleIDs(for: appBundleID).filter { !$0.hasPrefix("com.apple.WebKit") }
+        return processObjects().filter { object in
+            if Int(Int32(bitPattern: uint32(object, kAudioProcessPropertyPID))) == pid { return true }
+            guard let bundle = string(object, kAudioProcessPropertyBundleID) else { return false }
+            return families.contains { bundle == $0 || bundle.hasPrefix($0 + ".") }
+        }
+    }
+
     /// The default output device is muted.
     static func isSystemOutputMuted() -> Bool {
         guard let device = defaultOutputDevice() else { return false }

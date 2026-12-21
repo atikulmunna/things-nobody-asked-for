@@ -26,11 +26,22 @@ struct NowPlayingInfo: Equatable {
 
 /// Now-playing information for whatever app is playing (Music, Spotify, browsers, ...).
 ///
+/// Several apps can play at once. macOS has one *current* player, the last that started playing, and
+/// only that one takes commands from macToys, even after it's paused. The others can be shown and
+/// silenced. `info` and the rest describe the player on show, which a swipe changes.
+///
 /// MediaRemote is restricted for third-party apps on recent macOS, so this uses the bundled
 /// MediaRemoteAdapter (loaded by the system `perl`) and streams its JSON output.
 @MainActor
 final class NowPlayingService: ObservableObject {
     @Published private(set) var info = NowPlayingInfo()
+    /// Every app with something to play, in a stable order.
+    @Published private(set) var players: [MediaPlayer] = []
+    /// The player on show (nil until the list of players is known).
+    @Published private(set) var shownPID: Int?
+    /// The player on show is the current one, so play, skip and seek reach it.
+    @Published private(set) var canControl = true
+    let silencer = AppSilencer()
     @Published private(set) var artwork: NSImage?
     @Published private(set) var artworkColor: NSColor?
     @Published private(set) var sourceIcon: NSImage?
@@ -51,6 +62,23 @@ final class NowPlayingService: ObservableObject {
     private let scriptURL: URL?
     private let frameworkURL: URL?
     private let seekHelperURL: URL?
+    /// What the current player reports, whether or not it's on show.
+    private struct Current {
+        var info = NowPlayingInfo()
+        var artwork: NSImage?
+        var artworkColor: NSColor?
+    }
+    private var current = Current()
+    private var currentPID: Int?
+    private let stream = PlayersStream()
+    /// The player kept on show: the one swiped to, or the one that was showing when the notch opened.
+    private var pick: Int?
+    private var pickedBySwipe = false
+    private var isOpen = false
+    /// Shown while closed when the current player is paused and this one is playing.
+    private var audiblePID: Int?
+    private var settleTask: Task<Void, Never>?
+    private var pausedSince: [Int: Date] = [:]
     private var process: Process?
     private let parser = AdapterParser()
     private let queue = DispatchQueue(label: "GlassNotch.NowPlaying")
@@ -85,10 +113,15 @@ final class NowPlayingService: ObservableObject {
             return
         }
         launch(script: script, framework: framework)
+        stream.onChange = { [weak self] players, current in self?.playersChanged(players, current: current) }
+        stream.start()
     }
 
     func stop() {
         stopped = true
+        stream.stop()
+        silencer.restoreAll()
+        settleTask?.cancel()
         durationFetch?.cancel()
         durationFetch = nil
         process?.terminate()
@@ -149,45 +182,200 @@ final class NowPlayingService: ObservableObject {
 
     private func apply(_ update: AdapterUpdate) {
         restartDelay = 1
-        let previousBundle = info.bundleID
         var next = update.info
+        let last = current.info
         // Some players (Firefox) publish updates without the duration or position while playing.
         // Keep the last known values for the same track instead of hiding or resetting the bar.
-        if next.title == info.title && next.artist == info.artist && next.bundleID == info.bundleID {
-            if !update.durationKnown { next.duration = info.duration }
+        if next.title == last.title && next.artist == last.artist && next.bundleID == last.bundleID {
+            if !update.durationKnown { next.duration = last.duration }
             if !update.elapsedKnown {
                 let now = Date()
-                next.elapsed = info.elapsed(at: now)
+                next.elapsed = last.elapsed(at: now)
                 next.timestamp = now
             }
         }
-        if next.title != info.title || next.bundleID != info.bundleID { endSkip() }
-        info = next
+        if next.title != last.title || next.bundleID != last.bundleID { endSkip() }
+        current.info = next
 
         switch update.artwork {
         case .unchanged: break
         case .cleared:
-            artwork = nil
-            artworkColor = nil
+            current.artwork = nil
+            current.artworkColor = nil
         case .image(let image, let color):
-            artwork = image
-            artworkColor = color
+            current.artwork = image
+            current.artworkColor = color
         }
-        if !info.hasContent {
-            artwork = nil
-            artworkColor = nil
+        if !current.info.hasContent {
+            current.artwork = nil
+            current.artworkColor = nil
         }
-        if info.bundleID != previousBundle { updateSource(info.bundleID) }
-        updateActivity()
+        refreshShown()
         fetchDurationIfMissing()
+    }
+
+    // MARK: - Several players
+
+    /// The player on show when it isn't the current one.
+    private var shownOther: MediaPlayer? {
+        guard let shownPID, shownPID != currentPID else { return nil }
+        return players.first { $0.pid == shownPID }
+    }
+
+    var isSilenced: Bool { shownPID.map(silencer.silenced.contains) ?? false }
+
+    private func playersChanged(_ all: [MediaPlayer], current pid: Int?) {
+        // The current player always counts; others need a track to show.
+        players = all.filter { $0.info.hasContent || $0.pid == pid }
+        currentPID = pid
+        if let pick, !players.contains(where: { $0.pid == pick }) { releasePick() }
+        restoreSoundIfDone()
+        refreshShown()
+    }
+
+    /// Once a silenced app has stopped for good or quit, it gets its sound back, so playing it again
+    /// later isn't mysteriously silent. (Players also stop for a moment between tracks.)
+    private func restoreSoundIfDone() {
+        for pid in silencer.silenced {
+            guard let player = players.first(where: { $0.pid == pid }) else {
+                silencer.restore(pid: pid)
+                continue
+            }
+            if player.info.playing {
+                pausedSince[pid] = nil
+            } else if pausedSince[pid] == nil {
+                let start = Date()
+                pausedSince[pid] = start
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(3))
+                    guard let self, self.pausedSince[pid] == start else { return }
+                    self.pausedSince[pid] = nil
+                    self.silencer.restore(pid: pid)
+                    self.refreshShown()
+                }
+            }
+        }
+    }
+
+    private func releasePick() {
+        pick = nil
+        pickedBySwipe = false
+    }
+
+    /// Decides which player to show, and shows it. Open: the one that was showing, or was swiped to.
+    /// Closed: a swiped-to player while it can be heard; otherwise the current player, unless it's
+    /// paused and another can be heard (a finished video in Safari over music in Firefox).
+    private func refreshShown() {
+        func audible(_ player: MediaPlayer) -> Bool { player.info.playing && !silencer.silenced.contains(player.pid) }
+        if !isOpen, let pick, let player = players.first(where: { $0.pid == pick }), !audible(player) { releasePick() }
+
+        var wanted: Int?
+        if !players.contains(where: { $0.pid == currentPID && audible($0) }) {
+            wanted = players.first { $0.pid != currentPID && audible($0) }?.pid
+        }
+        if wanted == nil || wanted == audiblePID {
+            settleTask?.cancel()
+            settleTask = nil
+            audiblePID = wanted
+        } else if settleTask == nil {
+            // The current player also stops between tracks: wait before moving on.
+            settleTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard let self, !Task.isCancelled else { return }
+                self.settleTask = nil
+                self.audiblePID = wanted
+                self.refreshShown()
+            }
+        }
+        show(pick ?? audiblePID ?? currentPID)
+    }
+
+    private func show(_ pid: Int?) {
+        if shownPID != pid {
+            shownPID = pid
+            notchTrace("players: showing \(players.first { $0.pid == pid }?.appID ?? "the current player") of \(players.map(\.appID))")
+        }
+        let other = shownOther
+        if canControl != (other == nil) { canControl = other == nil }
+        let next = other.map { Current(info: $0.info, artwork: $0.artwork, artworkColor: $0.artworkColor) } ?? current
+        let sourceChanged = next.info.bundleID != info.bundleID
+        if next.info != info { info = next.info }
+        if next.artwork !== artwork { artwork = next.artwork }
+        if next.artworkColor != artworkColor { artworkColor = next.artworkColor }
+        if sourceChanged {
+            silentChecks = 0
+            if isMuted { isMuted = false }
+            updateSource(info.bundleID)
+        }
+        updateActivity()
+    }
+
+    /// Keeps the player on show steady while the notch is open, whatever starts or stops meanwhile.
+    func notchOpened() {
+        isOpen = true
+        if pick == nil { pick = shownPID }
+    }
+
+    func notchClosed() {
+        isOpen = false
+        if !pickedBySwipe { releasePick() }
+        refreshShown()
+    }
+
+    /// Shows the next or previous player (a two-finger swipe). False when there's only one.
+    @discardableResult
+    func switchPlayer(_ direction: SkipDirection) -> Bool {
+        guard players.count > 1 else { return false }
+        let index = players.firstIndex { $0.pid == shownPID } ?? 0
+        let step = direction == .forward ? 1 : players.count - 1
+        showPlayer(players[(index + step) % players.count].pid, from: direction)
+        return true
+    }
+
+    func showPlayer(_ pid: Int, from direction: SkipDirection) {
+        guard pid != shownPID else { return }
+        endSkip()
+        lastSkip = direction
+        pick = pid
+        pickedBySwipe = true
+        show(pid)
+    }
+
+    /// Cuts the sound of the player on show, or gives it back.
+    func toggleSilence() {
+        guard let pid = shownPID, let app = info.bundleID else { return }
+        if silencer.silenced.contains(pid) {
+            silencer.restore(pid: pid)
+            objectWillChange.send()
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let done = await self.silencer.silence(pid: pid, appID: app)
+            self.objectWillChange.send()
+            if !done { self.onSilenceFailed?(self.sourceName ?? "that app") }
+        }
+    }
+
+    /// Called with the app's name when its sound couldn't be cut.
+    var onSilenceFailed: ((String) -> Void)?
+
+    /// Apps silenced now, for the menu.
+    var silencedApps: [(pid: Int, name: String)] {
+        players.filter { silencer.silenced.contains($0.pid) }.map { ($0.pid, $0.name ?? $0.appID) }
+    }
+
+    func restoreSound(pid: Int) {
+        silencer.restore(pid: pid)
+        refreshShown()
     }
 
     /// Some players (browsers especially) announce a new track before they know its length, and
     /// send the length again only when playback pauses, so the seek bar stayed empty until then.
     /// While a track's length is unknown, ask the adapter for the full state a few times.
     private func fetchDurationIfMissing() {
-        let track = "\(info.bundleID ?? "")|\(info.title)"
-        guard info.hasContent, info.duration <= 0 else {
+        let track = "\(current.info.bundleID ?? "")|\(current.info.title)"
+        guard current.info.hasContent, current.info.duration <= 0 else {
             durationFetch?.cancel()
             durationFetch = nil
             durationFetchTrack = nil
@@ -203,12 +391,12 @@ final class NowPlayingService: ObservableObject {
                 guard let self, !Task.isCancelled else { return }
                 guard let fetched = await self.fetchState(), !Task.isCancelled else { continue }
                 // Stop if the track changed meanwhile, or the stream sent the length itself.
-                guard "\(self.info.bundleID ?? "")|\(self.info.title)" == track, self.info.duration <= 0 else { return }
-                guard fetched.title == self.info.title, fetched.duration > 0 else {
+                guard "\(self.current.info.bundleID ?? "")|\(self.current.info.title)" == track, self.current.info.duration <= 0 else { return }
+                guard fetched.title == self.current.info.title, fetched.duration > 0 else {
                     // Firefox publishes a video's length and position only once its play/pause state
                     // changes, so pause and resume it once, as pausing by hand would.
-                    if attempt == 1, Prefs.shared.nudgeFirefox, fetched.playing, fetched.title == self.info.title,
-                       Self.publishesPositionLate(self.info.bundleID), !self.nudgedTracks.contains(track),
+                    if attempt == 1, Prefs.shared.nudgeFirefox, fetched.playing, fetched.title == self.current.info.title,
+                       Self.publishesPositionLate(self.current.info.bundleID), !self.nudgedTracks.contains(track),
                        self.lastUserToggle.map({ Date().timeIntervalSince($0) > 3 }) ?? true {
                         if self.nudgedTracks.count > 200 { self.nudgedTracks.removeAll() }
                         self.nudgedTracks.insert(track)
@@ -219,12 +407,13 @@ final class NowPlayingService: ObservableObject {
                 if ProcessInfo.processInfo.environment["GLASSNOTCH_TRACE"] != nil {
                     FileHandle.standardError.write(Data("GlassNotch: length of \"\(fetched.title)\" fetched: \(fetched.duration) s\n".utf8))
                 }
-                var next = self.info
+                var next = self.current.info
                 next.duration = fetched.duration
                 next.elapsed = fetched.elapsed
                 next.timestamp = fetched.timestamp
                 next.rate = fetched.rate
-                self.info = next
+                self.current.info = next
+                self.refreshShown()
                 return
             }
         }
@@ -362,17 +551,22 @@ final class NowPlayingService: ObservableObject {
 
     // MARK: - Commands
 
+    // These reach the current player only; the views offer them only when it's on show.
+
     func togglePlayPause() {
+        guard canControl else { return }
         let now = Date()
         lastUserToggle = now
-        info.elapsed = info.elapsed(at: now)
-        info.timestamp = now
-        info.playing.toggle()
+        current.info.elapsed = current.info.elapsed(at: now)
+        current.info.timestamp = now
+        current.info.playing.toggle()
+        info = current.info
         updateActivity()
         run("send", "2")
     }
 
     func nextTrack() {
+        guard canControl else { return }
         beginSkip(.forward)
         run("send", "4")
     }
@@ -380,6 +574,7 @@ final class NowPlayingService: ObservableObject {
     /// Like a CD player: the first press goes back to the start of the track; a second press soon
     /// after (or a press within the first seconds) goes to the previous track.
     func previousTrack() {
+        guard canControl else { return }
         let now = Date()
         let pressedAgain = lastPreviousPress.map { now.timeIntervalSince($0) < 3 } ?? false
         let nearStart = info.duration > 0 && info.elapsed(at: now) < 3
@@ -397,7 +592,7 @@ final class NowPlayingService: ObservableObject {
     /// reports none until its playback state changes), a jump from our guess would land anywhere, so
     /// the player's own skip back/ahead command is sent instead (kMRASkipBackward/Forward).
     func skip(by seconds: Double) {
-        guard info.hasContent else { return }
+        guard canControl, info.hasContent else { return }
         if info.duration > 0 {
             seek(to: info.elapsed(at: Date()) + seconds)
         } else {
@@ -424,9 +619,11 @@ final class NowPlayingService: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        guard canControl else { return }
         let seconds = max(0, info.duration > 0 ? min(seconds, info.duration) : seconds)
-        info.elapsed = seconds
-        info.timestamp = Date()
+        current.info.elapsed = seconds
+        current.info.timestamp = Date()
+        info = current.info
         guard let helper = seekHelperURL, FileManager.default.fileExists(atPath: helper.path) else {
             run("seek", String(Int64(seconds * 1_000_000)))
             return
@@ -502,7 +699,11 @@ final class AdapterParser: @unchecked Sendable {
     }
 
     func feed(_ chunk: Data) -> AdapterUpdate? {
+        // Artwork makes a line of up to megabytes that arrives in small chunks: look for its end in
+        // the new chunk only, not through everything received so far each time.
+        let complete = chunk.contains(0x0A)
         buffer.append(chunk)
+        guard complete else { return nil }
         var changed = false
         var artworkChanged = false
 
