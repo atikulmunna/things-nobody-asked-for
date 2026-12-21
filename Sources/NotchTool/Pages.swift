@@ -48,14 +48,6 @@ struct MediaPage: View {
                     .scaleEffect(coverDips ? 0.95 : 1)
                     .animation(.spring(response: 0.3, dampingFraction: 0.75), value: coverHovering)
                     .animation(.spring(response: 0.3, dampingFraction: 0.75), value: coverSymbol)
-                    .overlay(alignment: .topLeading) {
-                        if nowPlaying.isMuted || silenced {
-                            MuteBadge(size: 18)
-                                .offset(x: -5, y: -5)
-                                .transition(.scale(scale: 0.4).combined(with: .opacity))
-                        }
-                    }
-                    .animation(.spring(response: 0.35, dampingFraction: 0.7), value: nowPlaying.isMuted || silenced)
                     .scaleEffect(nowPlaying.isSkipping ? 0.9 : 1)
                     .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
             }
@@ -63,6 +55,30 @@ struct MediaPage: View {
             .disabled(!coverActs)
             .trackHover($coverHovering)
             .help(nowPlaying.canControl ? (info.playing ? "Pause" : "Play") : silenced ? "Turn the sound back on" : "Silence")
+            .overlay(alignment: .topLeading) {
+                // Outside the cover's own button, so it takes clicks. A silenced app can become the
+                // current player, whose controls have no speaker: this brings the sound back.
+                Group {
+                    if silenced {
+                        Button(action: nowPlaying.toggleSilence) {
+                            MuteBadge(size: 20, help: "Turn the sound back on")
+                                .padding(5)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .pointingHandCursor()
+                        .offset(x: -11, y: -11)
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    } else if nowPlaying.isMuted {
+                        MuteBadge(size: 18)
+                            .offset(x: -5, y: -5)
+                            .allowsHitTesting(false)
+                            .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    }
+                }
+                .animation(.spring(response: 0.35, dampingFraction: 0.7), value: silenced)
+                .animation(.spring(response: 0.35, dampingFraction: 0.7), value: nowPlaying.isMuted)
+            }
             .overlay(alignment: .bottomTrailing) {
                 if let icon = nowPlaying.sourceIcon {
                     Button(action: nowPlaying.openSourceApp) {
@@ -83,10 +99,23 @@ struct MediaPage: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(info.hasContent ? info.title : "Not playing")
                         .font(.system(size: 13, weight: .semibold))
-                    Text(subtitle(info))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 1)
+                    if silenced {
+                        Button(action: nowPlaying.toggleSilence) {
+                            Text("Silenced · \(Text("Turn sound on").fontWeight(.semibold).foregroundStyle(.primary))")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 1)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .pointingHandCursor()
+                        .help("Turn \(nowPlaying.sourceName ?? "the app")’s sound back on")
+                    } else {
+                        Text(subtitle(info))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 1)
+                    }
                 }
                 .id("\(nowPlaying.shownPID ?? 0)|\(info.title)")
                 .transition(.asymmetric(insertion: .push(from: forward ? .trailing : .leading),
@@ -142,7 +171,6 @@ struct MediaPage: View {
 
     private func subtitle(_ info: NowPlayingInfo) -> String {
         guard info.hasContent else { return "Play something to control it here" }
-        if nowPlaying.isSilenced { return "Silenced · \(nowPlaying.sourceName ?? info.artist)" }
         return info.artist.isEmpty ? (nowPlaying.sourceName ?? " ") : info.artist
     }
 }

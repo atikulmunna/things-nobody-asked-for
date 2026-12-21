@@ -79,7 +79,8 @@ lands on the cover.
   steps and files edited, a little pixel character in the notch while it works, and your 5-hour and
   weekly usage limits.
 - **Screenshots**: your latest ones to open, copy, drag or trash, plus Capture Area and Capture Text
-  (the text in an area is recognized on the Mac and copied).
+  (the text in an area is recognized on the Mac and copied, in the languages macOS can read; Bangla
+  isn't one of them yet).
 - **Stats widget** on the desktop, under your windows on every Space: CPU and GPU temperature,
   memory and disk space. Desktop icons that land under it are moved to the next free spot.
 - Hides its live activities in fullscreen and brings them back when the pointer moves toward the notch.

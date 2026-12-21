@@ -203,6 +203,7 @@ final class SmallRibbonView: NSView {
 /// Small glass badge with a crossed-out speaker: the track plays, but muted.
 struct MuteBadge: View {
     let size: CGFloat
+    var help = "Playing muted"
 
     var body: some View {
         Image(systemName: "speaker.slash.fill")
@@ -210,7 +211,7 @@ struct MuteBadge: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .liquidGlass(in: Circle(), darken: 0.45)
-            .help("Playing muted")
+            .help(help)
     }
 }
 

@@ -1,5 +1,6 @@
 import AppKit
 import IOKit
+import SwiftUI
 
 /// CPU and GPU temperatures, memory and disk space, sampled while something shows them:
 /// temperatures and memory every five seconds, the disk every 30. Values are published only when
@@ -22,8 +23,9 @@ final class SystemStatsService: ObservableObject {
 
     private static let interval: TimeInterval = 5
     private static let diskEvery = 6
-    /// Weight of each new temperature reading, to smooth out the sensors' jitter.
-    private static let smoothing = 0.6
+    private var cpuGauge = SteadyReading()
+    private var gpuGauge = SteadyReading()
+    private var lastReading: Date?
 
     init() {
         // No point reading sensors while the displays are off.
@@ -80,9 +82,35 @@ final class SystemStatsService: ObservableObject {
         sampler.read(includeDisk: includeDisk) { [weak self] reading in self?.apply(reading) }
     }
 
+    /// The widget came back into view: what it shows may be minutes old, so read again at once
+    /// instead of waiting for the timer.
+    func refreshIfStale() {
+        guard lastReading.map({ Date().timeIntervalSince($0) > SteadyReading.staleAfter }) ?? true else { return }
+        ticks = 0
+        sample()
+    }
+
     private func apply(_ reading: StatsSampler.Reading) {
-        smoothedCPU = Self.smooth(smoothedCPU, reading.cpu)
-        smoothedGPU = Self.smooth(smoothedGPU, reading.gpu)
+        let now = Date()
+        let stale = lastReading.map { now.timeIntervalSince($0) > SteadyReading.staleAfter } ?? true
+        lastReading = now
+        let smoothedCPU = cpuGauge.add(reading.cpu, at: now)
+        let smoothedGPU = gpuGauge.add(reading.gpu, at: now)
+        notchTrace("stats: CPU read \(reading.cpu.map { String(format: "%.1f", $0) } ?? "-"), steadied \(smoothedCPU.map { String(format: "%.1f", $0) } ?? "-")\(stale ? " (first in a while)" : "")")
+        guard !stale else {
+            // Swap the old numbers for the real ones in one go. Rolling from one to the other would
+            // look like a sudden change of temperature.
+            var instantly = Transaction()
+            instantly.disablesAnimations = true
+            withTransaction(instantly) {
+                cpu = smoothedCPU
+                gpu = smoothedGPU
+                if hasGPU != reading.hasGPU { hasGPU = reading.hasGPU }
+                if let memory = reading.memory { self.memory = memory }
+                if let disk = reading.disk, disk != self.disk { self.disk = disk }
+            }
+            return
+        }
         // Each published change redraws the widget, digits rolling: publish only what the widget would
         // show differently, and only once the reading has moved a whole step away from what's shown,
         // so a value sitting on a boundary doesn't flip back and forth (52°, 53°, 52°…).
@@ -95,19 +123,35 @@ final class SystemStatsService: ObservableObject {
         if let disk = reading.disk, disk != self.disk { self.disk = disk }
     }
 
-    private var smoothedCPU: Double?
-    private var smoothedGPU: Double?
-
     private static func movedAStep(_ new: Double?, from shown: Double?, step: Double) -> Bool {
         guard let new else { return false }
         guard let shown else { return true }
         return abs(new - shown) >= step
     }
+}
 
-    private static func smooth(_ old: Double?, _ new: Double?) -> Double? {
-        guard let new else { return old }
-        guard let old else { return new }
-        return old + (new - old) * smoothing
+/// A temperature without the jitter: the chip warms and cools by ten degrees within a second, so a
+/// single reading can catch a spike. Older readings fade with time, and after a break (the widget
+/// was covered, or the Mac asleep) they don't count at all.
+struct SteadyReading {
+    /// Readings further apart than this have nothing to do with each other.
+    static let staleAfter: TimeInterval = 12
+    /// Seconds for an old reading to lose about two thirds of its weight.
+    private static let memory: TimeInterval = 10
+
+    private var value: Double?
+    private var date = Date.distantPast
+
+    mutating func add(_ new: Double?, at now: Date) -> Double? {
+        guard let new else { return value }
+        let gap = now.timeIntervalSince(date)
+        if let old = value, gap <= Self.staleAfter {
+            value = old + (new - old) * (1 - exp(-max(0, gap) / Self.memory))
+        } else {
+            value = new
+        }
+        date = now
+        return value
     }
 }
 

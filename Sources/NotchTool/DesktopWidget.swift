@@ -106,6 +106,7 @@ final class DesktopWidgetController: NSObject {
                 self.resumeStats?.cancel()
                 self.resumeStats = nil
                 if visible {
+                    self.stats.refreshIfStale()
                     // Spaces and full-screen transitions uncover it for a moment: start reading only
                     // once it has stayed visible.
                     let work = DispatchWorkItem { [weak self, weak panel] in

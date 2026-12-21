@@ -124,6 +124,10 @@ final class NotchController {
         }
         calls.start()
         screenshots.requestCollapse = { [weak self] in self?.collapse() }
+        screenshots.onBusy = { [weak self] symbol, text in
+            self?.showToast(symbol: symbol, text: text, success: true, duration: 90)
+        }
+        TextReader.prepare()
         screenshots.onToast = { [weak self] symbol, text, success in
             self?.showToast(symbol: symbol, text: text, success: success)
         }
@@ -513,6 +517,20 @@ final class NotchController {
                 case "silence": self.nowPlaying.toggleSilence()
                 case "open": self.model.tab = .media; self.nowPlaying.notchOpened()
                 case "close": self.nowPlaying.notchClosed()
+                case let command where command.hasPrefix("read "):
+                    // Recognizes a picture without touching the clipboard.
+                    self.screenshots.readText(at: URL(fileURLWithPath: String(command.dropFirst(5)))) { text in
+                        notchTrace("test read: \(text ?? "nothing")")
+                    }
+                case let command where command.hasPrefix("click "):
+                    // Clicks the notch's own window, at points from its top left.
+                    let at = command.dropFirst(6).split(separator: " ").compactMap { Double($0) }
+                    guard at.count == 2, let height = self.panel.contentView?.bounds.height else { break }
+                    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                        if let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: at[0], y: height - at[1]), modifierFlags: [],
+                                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: self.panel.windowNumber,
+                                                          context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { self.panel.sendEvent(event) }
+                    }
                 case "slosh": self.model.touch(.open)
                 case "push": self.model.touch(.push(-1))
                 case let command where command.hasPrefix("snapshot "): self.saveSnapshot(to: String(command.dropFirst(9)))

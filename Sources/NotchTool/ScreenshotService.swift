@@ -1,7 +1,6 @@
 import AppKit
 import QuickLookThumbnailing
 import ScreenCaptureKit
-import Vision
 
 /// Recent screenshots, plus area capture and "capture text" (OCR to the clipboard).
 @MainActor
@@ -19,6 +18,8 @@ final class ScreenshotService: ObservableObject {
     var requestCollapse: (() -> Void)?
     /// Shows a short confirmation in the collapsed notch.
     var onToast: ((_ symbol: String, _ text: String, _ success: Bool) -> Void)?
+    /// Something is taking a while (symbol, text); shown until the next `onToast`.
+    var onBusy: ((String, String) -> Void)?
 
     /// Where macOS saves screenshots (System Settings or `screencapture` defaults), else the Desktop.
     var folder: URL {
@@ -124,19 +125,39 @@ final class ScreenshotService: ObservableObject {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("GlassNotch-\(UUID().uuidString).png")
         capture(to: url) { [weak self] captured in
             guard captured else { return }
-            DispatchQueue.global(qos: .userInitiated).async {
-                let text = Self.recognizeText(at: url)
+            self?.readText(at: url) { text in
                 try? FileManager.default.removeItem(at: url)
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        guard let self else { return }
-                        if let text, !text.isEmpty {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(text, forType: .string)
-                            self.onToast?("doc.on.doc.fill", "Copied", true)
-                        } else {
-                            self.onToast?("text.magnifyingglass", "No text", false)
-                        }
+                guard let text else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+        }
+    }
+
+    /// Recognizes the text in a picture, saying so in the notch when it takes more than a moment.
+    func readText(at url: URL, completion: @escaping @MainActor (String?) -> Void) {
+        let start = Date()
+        let busy = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            if !Task.isCancelled { self?.onBusy?("text.viewfinder", "Reading…") }
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = TextReader.read(at: url)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { [weak self] in
+                    busy.cancel()
+                    notchTrace("text: read in \(String(format: "%.2f", Date().timeIntervalSince(start))) s")
+                    switch result {
+                    case .text(let text):
+                        TextReader.markPrepared()
+                        completion(text)
+                        self?.onToast?("doc.on.doc.fill", "Copied", true)
+                    case .nothing:
+                        completion(nil)
+                        self?.onToast?("text.magnifyingglass", "No text", false)
+                    case .failed:
+                        completion(nil)
+                        self?.onToast?("exclamationmark.triangle.fill", "Can’t read", false)
                     }
                 }
             }
@@ -231,15 +252,5 @@ final class ScreenshotService: ObservableObject {
         process.arguments = ["-c", "sleep 0.6; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
         try? process.run()
         NSApp.terminate(nil)
-    }
-
-    nonisolated private static func recognizeText(at url: URL) -> String? {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        let handler = VNImageRequestHandler(url: url)
-        guard (try? handler.perform([request])) != nil else { return nil }
-        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-        return lines.joined(separator: "\n")
     }
 }
