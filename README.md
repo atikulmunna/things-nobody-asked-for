@@ -1,6 +1,10 @@
 <p align="center">An Android app for monitoring Weights &amp; Biases training runs from your phone.</p>
 
 <p align="center">
+  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/watchboard-v1.0.3/watchBoard.apk"><img src="docs/download.png" width="236" alt="Download watchBoard for Android"></a>
+</p>
+
+<p align="center">
   <img src="docs/screenshots/dashboard.png" width="200" alt="Dashboard">
   <img src="docs/screenshots/charts.png" width="200" alt="Run charts">
   <img src="docs/screenshots/logs.png" width="200" alt="Console logs">
