@@ -1,8 +1,8 @@
 # things nobody asked for
 
-Software with a target audience of one (me). Nobody asked for any of it. I built it anyway, mostly so I could check on things from bed instead of opening a laptop.
+Software with a target audience of one (me). Nobody asked for any of it. I built it anyway.
 
-Each tool lives on its own branch with its full history. `main` only holds this README and the icons.
+Each tool lives on its own branch with its full history. `main` only holds this README.
 
 | Tool | What it does | Branch | Download |
 |:---:|---|---|---|
