@@ -18,7 +18,7 @@ struct RingSettingsView: View {
             } header: {
                 Text("Pinned")
             } footer: {
-                Text("Rest the pointer on the edge of the screen to open the ring. Drag apps, folders or files onto it to pin them, and drag them off to remove them. Apps come first, then folders and files.")
+                Text("Rest the pointer on the edge of the screen to open the ring. Drag apps, folders or files onto it to pin them. Hold one for a moment, then drag it to move it anywhere, or off the ring to remove it.")
             }
 
             Section {
@@ -29,7 +29,7 @@ struct RingSettingsView: View {
             } header: {
                 Text("Quick actions")
             } footer: {
-                Text("The inner wheel holds up to \(WheelTool.limit). Turn one off to add another. Empty Trash and Quit Background Apps ask before they do anything; scroll over Keyboard Light to change its brightness.")
+                Text("The inner wheel holds up to \(WheelTool.limit). Turn one off to add another. Hold one on the wheel, then drag it to rearrange them. Empty Trash and Quit Background Apps ask before they do anything; scroll over Keyboard Light to change its brightness.")
             }
 
             Section {

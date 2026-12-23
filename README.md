@@ -116,10 +116,12 @@ unpin it. Pin as many as you like.
 Rest the pointer on the right edge of the screen and a half ring of glass opens there, like a Dock
 that comes out of the edge only when you want it.
 
-- **The outer ring** holds your apps, folders and files, apps first. Click one to open it (a running
-  app comes to the front). With more than seven, scroll or drag to spin the ring.
+- **The outer ring** holds your apps, folders and files. Click one to open it (a running app comes
+  to the front). With more than seven, scroll or drag to spin the ring.
 - **Pin** by dragging apps, folders or files from Finder to the edge: the ring opens to catch them.
   **Drag a pin off** to remove it, with a few seconds to undo. Settings lists the pins too.
+- **Rearrange** by holding a pin or a quick action for a moment, then dragging it: the others make
+  room, and it lands where you let go. Pins go in any order, apps and folders mixed.
 - **The inner wheel** holds up to five quick actions: Screenshot, Keyboard Light (scroll over it to
   set the brightness), Quit Background Apps, Eject Drives, Lock Screen, Empty Trash, Mute Microphone
   and Mute Sound. Quit Background Apps and Empty Trash ask before they do anything; the app in
@@ -178,7 +180,7 @@ numbers to Glass Notch. No credentials are read.
 
 ## Install
 
-Download `macToys-1.0.7.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.7),
+Download `macToys-1.0.7-b.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.7-b),
 open it and drag macToys into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then

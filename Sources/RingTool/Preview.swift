@@ -54,6 +54,11 @@ enum Preview {
                 if t == .leftMouseDown { ring.mouseDown(with: e) } else { ring.mouseUp(with: e) }
             }
         }
+        func mouse(_ t: NSEvent.EventType, _ p: CGPoint) {
+            move(p.x, p.y)
+            let e = NSEvent.mouseEvent(with: t, location: NSPoint(x: p.x, y: 720 - p.y), modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            switch t { case .leftMouseDown: ring.mouseDown(with: e); case .leftMouseDragged: ring.mouseDragged(with: e); default: ring.mouseUp(with: e) }
+        }
         func scroll(_ d: Int32) { if let c = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: d, wheel2: 0, wheel3: 0), let e = NSEvent(cgEvent: c) { ring.scrollWheel(with: e) } }
         func sorted() -> Bool { let p = Store.shared.pins; return p == p.filter(\.isApp) + p.filter { !$0.isApp } }
         var opened: [String] = [], ran: [WheelTool] = []; ring.openItem = { opened.append($0.lastPathComponent) }; ring.runTool = { ran.append($0) }
@@ -78,7 +83,7 @@ enum Preview {
         check("swapped-in tools respond, in order", ran == store.tools && ran.count == 5 && extras.allSatisfy(ran.contains))
         store.tools.forEach(store.toggle); check("the last tool can't be turned off", store.tools.count == 1); usual.forEach { if !store.tools.contains($0) { store.toggle($0) } }
         store.tools.filter { !usual.contains($0) }.forEach(store.toggle); usual.forEach { if !store.tools.contains($0) { store.toggle($0) } }
-        check("the usual tools come back", store.tools == usual); await wait(0.3); check("tools leave the ring open", ring.wantsOpen)
+        check("the usual tools come back", Set(store.tools) == Set(usual)); store.reorder(usual); await wait(0.3); check("tools leave the ring open", ring.wantsOpen)
         move(530, 200)
         let drag = FakeDrag(window: panel, at: ring.viewPoint(CGPoint(x: 424, y: 360))), extra = Pin(path: "/System/Applications/Stocks.app")
         drag.draggingPasteboard.clearContents(); drag.draggingPasteboard.writeObjects([URL(fileURLWithPath: extra.path) as NSURL])
@@ -87,8 +92,25 @@ enum Preview {
         let far = FakeDrag(window: panel, at: ring.viewPoint(CGPoint(x: 47, y: 38))); check("ignores a drop away from the ring", ring.draggingUpdated(far) == []); ring.draggingExited(far)
         let before = Store.shared.pins; ring.lift(5); ring.dragEnded([]); await wait(0.5); check("dragging a pin off removes it", ring.wantsOpen && !Store.shared.pins.contains(extra))
         if let u = ring.undoPoint { click(u.x, u.y) }; check("Undo puts it back where it was", Store.shared.pins == before)
-        ring.add(extra, at: -78, reorder: true); check("a pin can be moved within its group", sorted() && Store.shared.pins.firstIndex(of: extra)! < 5)
+        ring.add(folders[0], at: -78, reorder: true); check("a pin dropped on the ring goes exactly there, even a folder among the apps", Store.shared.pins.firstIndex(of: folders[0])! < apps.count)
         ring.add(folders[0]); check("pinning something twice only moves it", ring.debug.pins == before.count && sorted())
+        // Hold, then drag: pins and tools move to where they're dropped; a quick drag still spins.
+        ring.setOpen(true); scroll(90); scroll(90); scroll(90); await wait(0.8)
+        let order = Store.shared.pins
+        if let a = ring.pinPoint(order[0]), let b = ring.pinPoint(order[2]) {
+            mouse(.leftMouseDown, a); mouse(.leftMouseDragged, CGPoint(x: a.x + 30, y: a.y + 40)); await wait(0.5)
+            check("a quick drag spins instead of picking up", !ring.isHolding); mouse(.leftMouseUp, a); await wait(0.4)
+            mouse(.leftMouseDown, a); await wait(0.5); check("holding a pin picks it up", ring.isHolding)
+            mouse(.leftMouseDragged, CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)); await wait(0.15); mouse(.leftMouseDragged, b); await wait(0.3); mouse(.leftMouseUp, b); await wait(0.5)
+            check("dropping it moves it there (\(Store.shared.pins.firstIndex(of: order[0]) ?? -1))", Store.shared.pins.firstIndex(of: order[0]) == 2 && Set(Store.shared.pins) == Set(order) && opened.count == 1 && !ring.isHolding)
+        } else { check("finds the pins to move", false) }
+        let wheel = store.tools; ran = []
+        if let a = ring.toolPoint(wheel[0]), let b = ring.toolPoint(wheel[2]) {
+            mouse(.leftMouseDown, a); await wait(0.5); check("holding a tool picks it up", ring.isHolding)
+            mouse(.leftMouseDragged, b); await wait(0.3); mouse(.leftMouseUp, b); await wait(0.4)
+            check("dropping it rearranges the wheel without running it", store.tools.firstIndex(of: wheel[0]) == 2 && Set(store.tools) == Set(wheel) && ran.isEmpty)
+            store.reorder(wheel); await wait(0.3)
+        } else { check("finds the tools to move", false) }
         while let p = Store.shared.pins.first { ring.remove(p) }; await wait(0.3); check("survives having no pins", ring.wantsOpen && ring.debug.pins == 0)
         ring.add(apps[0]); check("pins into an empty ring", ring.debug.pins == 1)
         ring.runTool = nil

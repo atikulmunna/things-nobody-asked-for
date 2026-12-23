@@ -58,9 +58,14 @@ final class RingView: NSView, NSDraggingSource {
     private var focused: PinState?
     private var press: (id: String?, start: CGPoint, angle: Double, rot: Double, spinning: Bool)?
     private var dragPoint: CGPoint?, draggingOwnPin = false
+    /// A pin or tool picked up by holding it: it follows the pointer, and the others keep its slot open.
+    private var moving: PinState?, movingTool: ToolState?, moveSlot = 0, toolSlot = 0
+    private var toolPress: (tool: ToolState, start: CGPoint)?
     private var message: (text: String, action: String, undo: (() -> Void)?)?
     /// `leaveWork` closes the ring after a click; unlike `closeWork`, moving the pointer doesn't call it off.
-    private var closeWork, leaveWork, dwellWork, messageWork, snapWork: DispatchWorkItem?
+    private var closeWork, leaveWork, dwellWork, messageWork, snapWork, holdWork: DispatchWorkItem?
+    /// How long to hold a pin or tool before it lifts and can be moved.
+    private static let holdDelay = 0.33
 
     private(set) var wantsOpen = false
     /// Where the pointer is and how items open; the self-test swaps these.
@@ -103,6 +108,7 @@ final class RingView: NSView, NSDraggingSource {
     func applyLook() { states.forEach { $0.layer.shadowOpacity = Store.shared.floating ? 0.38 : 0 }; tools.forEach { $0.setDark(isDark) }; pill.setDark(isDark); glass.setLook(Store.shared.style, frost: Store.shared.frost, dark: isDark); wake() }
     /// Called when the choice of tools changes.
     func toolsChanged() {
+        if let t = movingTool { tools.insert(t, at: min(toolSlot, tools.count)); movingTool = nil; toolPress = nil }
         let old = tools; hoveredTool = nil
         tools = Store.shared.tools.map { t in old.first { $0.tool == t } ?? ToolState(t, scale: layer?.contentsScale ?? 2) }
         old.filter { o in !tools.contains { $0 === o } }.forEach { $0.layer.removeFromSuperlayer() }
@@ -135,7 +141,8 @@ final class RingView: NSView, NSDraggingSource {
         cancel(\.dwellWork); cancel(\.closeWork); cancel(\.leaveWork); guard value != wantsOpen else { return }
         wantsOpen = value; if value { rotTarget = 0; rot = Spring(); previousRot = 0; detent = 0; states.forEach { $0.angle = nil }; refreshTools(); tap() }; wake()
     }
-    private func closeSoon(_ delay: Double) { if wantsOpen, closeWork == nil, press == nil, message?.undo == nil { after(\.closeWork, delay) { [weak self] in self?.setOpen(false) } } }
+    private var isMoving: Bool { moving != nil || movingTool != nil }
+    private func closeSoon(_ delay: Double) { if wantsOpen, closeWork == nil, press == nil, toolPress == nil, !isMoving, message?.undo == nil { after(\.closeWork, delay) { [weak self] in self?.setOpen(false) } } }
     private func tap() { if Store.shared.haptics { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) } }
 
     /// Called for every pointer move near the ring, wherever the pointer is.
@@ -149,7 +156,7 @@ final class RingView: NSView, NSDraggingSource {
             if reachable { if dwellWork == nil { after(\.dwellWork, fileDragActive ? 0.05 : Store.shared.delay) { [weak self] in self?.setOpen(true) } } } else { cancel(\.dwellWork) }
         } else if distance < R + 64 || dragPoint != nil { cancel(\.closeWork) } else { closeSoon(0.35) }
         let onRing = wantsOpen && (distance > 112 && distance < R + 30 || distance > 40 && distance < 102)
-        let takes = press != nil || onRing || pillContainsPointer || (fileDragActive && wantsOpen && distance < R + 110)
+        let takes = press != nil || toolPress != nil || isMoving || onRing || pillContainsPointer || (fileDragActive && wantsOpen && distance < R + 110)
         if window.ignoresMouseEvents == takes { window.ignoresMouseEvents = !takes }
         if wantsOpen || pointer.x > W - 260 || near.x > 0.01 { wake() }
     }
@@ -163,11 +170,13 @@ final class RingView: NSView, NSDraggingSource {
 
     // MARK: - Spinning, clicking, dragging off
 
-    /// Pins run down the ring in order and scroll once there are more than fit.
-    private var first: Double { states.count > shownPins ? -78 : -Double(states.count - 1) / 2 * step }
-    private func bound() { rotTarget = min(0, max(-Double(max(0, states.count - shownPins)) * step, rotTarget)) }
+    /// Pins run down the ring in order and scroll once there are more than fit. While one is held,
+    /// its slot (`moveSlot`) stays open among the others.
+    private var slots: Int { states.count + (moving == nil ? 0 : 1) }
+    private var first: Double { slots > shownPins ? -78 : -Double(slots - 1) / 2 * step }
+    private func bound() { rotTarget = min(0, max(-Double(max(0, slots - shownPins)) * step, rotTarget)) }
     private func snap() { rotTarget = (rotTarget / step).rounded() * step; bound(); wake() }
-    private func target(_ i: Int) -> Double { first + Double(i) * step + rot.x }
+    private func target(_ i: Int) -> Double { first + Double(moving != nil && i >= moveSlot ? i + 1 : i) * step + rot.x }
     /// Scrolls just far enough to show slot `i`.
     private func reveal(_ i: Int) {
         bound(); let a = first + Double(i) * step + rotTarget
@@ -187,22 +196,71 @@ final class RingView: NSView, NSDraggingSource {
     override func mouseDown(with event: NSEvent) {
         pointerMoved(to: pointerLocation())
         if pillContainsPointer { let undo = message?.undo; message = nil; undo?(); wake(); return }
-        if let t = toolUnderPointer { hoveredTool = t; run(t); return }
+        // Tools run when the button comes up, so holding one can pick it up instead.
+        if let t = toolUnderPointer {
+            hoveredTool = t; toolPress = (t, pointer)
+            after(\.holdWork, Self.holdDelay) { [weak self] in self?.pickUp(t) }; return
+        }
         let hit = states.min { hypot($0.position.x - pointer.x, $0.position.y - pointer.y) < hypot($1.position.x - pointer.x, $1.position.y - pointer.y) }
         let id = hit.flatMap { hypot($0.position.x - pointer.x, $0.position.y - pointer.y) < 38 ? $0.pin.id : nil }
         press = (id, pointer, angle, rotTarget, false)
+        if let id { after(\.holdWork, Self.holdDelay) { [weak self] in self?.pickUp(id) } }
     }
     override func mouseDragged(with event: NSEvent) {
-        pointerMoved(to: pointerLocation()); guard var p = press else { return }
-        if !p.spinning, hypot(pointer.x - p.start.x, pointer.y - p.start.y) > 5 { p.spinning = true }
+        pointerMoved(to: pointerLocation())
+        if let m = moving {
+            // Out past the ring, a held pin becomes a drag that removes it, as before.
+            if distance > R + 38 {
+                let id = m.pin.id; states.insert(m, at: min(moveSlot, states.count)); moving = nil; press = nil; dragOff(id, event); return
+            }
+            follow(); wake(); return
+        }
+        if movingTool != nil { follow(); wake(); return }
+        if let t = toolPress, hypot(pointer.x - t.start.x, pointer.y - t.start.y) > 5 { cancel(\.holdWork) }
+        guard var p = press else { return }
+        if !p.spinning, hypot(pointer.x - p.start.x, pointer.y - p.start.y) > 5 { p.spinning = true; cancel(\.holdWork) }
         if p.spinning { rotTarget = p.rot + angle - p.angle; bound() }
         press = p
         if p.spinning, distance > R + 38, let id = p.id { press = nil; dragOff(id, event) }
         wake()
     }
     override func mouseUp(with event: NSEvent) {
+        cancel(\.holdWork)
+        if let m = moving { press = nil; pointerMoved(to: pointerLocation()); drop(m); return }
+        if let t = movingTool { toolPress = nil; pointerMoved(to: pointerLocation()); drop(t); return }
+        if let t = toolPress { toolPress = nil; pointerMoved(to: pointerLocation()); if toolUnderPointer === t.tool { run(t.tool) }; return }
         let p = press; press = nil; pointerMoved(to: pointerLocation()); guard let p else { return }
         if p.spinning { snap() } else if let s = states.first(where: { $0.pin.id == p.id }) { launch(s) }
+    }
+
+    // MARK: - Moving pins and tools
+
+    /// Holding a pin lifts it out of its slot; the others keep the slot open as it moves.
+    private func pickUp(_ id: String) {
+        guard let p = press, !p.spinning, let i = states.firstIndex(where: { $0.pin.id == id }) else { return }
+        moving = states.remove(at: i); moveSlot = i; focused = nil; tap()
+    }
+    private func pickUp(_ t: ToolState) {
+        guard toolPress?.tool === t, tools.count > 1, let i = tools.firstIndex(where: { $0 === t }) else { return }
+        tools.remove(at: i); movingTool = t; toolSlot = i; hoveredTool = nil; tap()
+    }
+    /// The open slot nearest the pointer.
+    private func follow() {
+        if moving != nil { moveSlot = Int(min(Double(states.count), max(0, ((angle - first - rot.x) / step).rounded()))) }
+        if movingTool != nil {
+            let n = Double(tools.count), spacing = min(41, 140 / max(1, n))
+            toolSlot = Int(min(n, max(0, (angle / spacing + n / 2).rounded())))
+        }
+    }
+    private func drop(_ s: PinState) {
+        let at = min(moveSlot, states.count), from = s.position; moving = nil
+        states.insert(s, at: at); s.angle = angle
+        let p = place(angle, pinR); s.offset = CGVector(dx: from.x - p.x, dy: from.y - p.y); s.kick.v = -5
+        save(); tap(); snap()
+    }
+    private func drop(_ t: ToolState) {
+        tools.insert(t, at: min(toolSlot, tools.count)); movingTool = nil; t.kick.v = -5; t.layer.zPosition = 0; tap()
+        Store.shared.reorder(tools.map(\.tool)); wake()
     }
 
     private func launch(_ s: PinState) {
@@ -214,9 +272,12 @@ final class RingView: NSView, NSDraggingSource {
 
     // MARK: - Tools
 
-    private func toolAngle(_ i: Int) -> Double { (Double(i) - Double(tools.count - 1) / 2) * min(41, 140 / Double(max(1, tools.count - 1))) }
+    private func toolAngle(_ i: Int) -> Double {
+        let n = tools.count + (movingTool == nil ? 0 : 1), j = movingTool != nil && i >= toolSlot ? i + 1 : i
+        return (Double(j) - Double(n - 1) / 2) * min(41, 140 / Double(max(1, n - 1)))
+    }
     private var toolUnderPointer: ToolState? {
-        guard wantsOpen, dragPoint == nil, !draggingOwnPin, press?.spinning != true, distance > 40, distance < 102 else { return nil }
+        guard wantsOpen, dragPoint == nil, !draggingOwnPin, !isMoving, press?.spinning != true, distance > 40, distance < 102 else { return nil }
         return tools.enumerated().min { abs(toolAngle($0.offset) - angle) < abs(toolAngle($1.offset) - angle) }?.element
     }
     private func run(_ s: ToolState) {
@@ -278,9 +339,8 @@ final class RingView: NSView, NSDraggingSource {
     // MARK: - Pinning
 
     private func save() { Store.shared.pins = states.map(\.pin) }
-    private var appCount: Int { states.prefix { $0.pin.isApp }.count }
-    /// Adds a pin after the last app, or after the last folder. With `reorder` (a pin dragged around
-    /// the ring) it goes where it was dropped, within its own group.
+    /// Adds a new app after the last app, and anything else at the end. With `reorder` (a pin dragged
+    /// around the ring) it goes exactly where it was dropped.
     func add(_ pin: Pin, at a: Double = 0, from point: CGPoint? = nil, reorder: Bool = false) {
         if let i = states.firstIndex(where: { $0.pin == pin }) { take(i) }
         let s = PinState(pin, scale: window?.backingScaleFactor ?? 2); pinHost.addSublayer(s.layer)
@@ -290,10 +350,8 @@ final class RingView: NSView, NSDraggingSource {
         save(); tap(); wake()
     }
     private func slot(for pin: Pin, at a: Double?) -> Int {
-        let group = pin.isApp ? 0...appCount : appCount...states.count
-        guard let a else { return group.upperBound }
-        let i = states.firstIndex { ($0.angle ?? 0) > a } ?? states.count
-        return min(group.upperBound, max(group.lowerBound, i))
+        if let a { return states.firstIndex { ($0.angle ?? 0) > a } ?? states.count }
+        return pin.isApp ? (states.lastIndex { $0.pin.isApp }.map { $0 + 1 } ?? 0) : states.count
     }
     /// Works out where a dragged item will land, opens a gap there and scrolls to it.
     private func planLanding(_ sender: NSDraggingInfo) {
@@ -359,7 +417,7 @@ final class RingView: NSView, NSDraggingSource {
     @objc private func tick(_ link: CADisplayLink) {
         let now = CACurrentMediaTime(), dt = last == 0 ? 1.0 / 60 : min(0.032, now - last); last = now
         advance(dt)
-        if now > awakeUntil, press == nil, dragPoint == nil { link.isPaused = true }
+        if now > awakeUntil, press == nil, dragPoint == nil, !isMoving { link.isPaused = true }
     }
 
     private func advance(_ dt: Double) {
@@ -369,7 +427,7 @@ final class RingView: NSView, NSDraggingSource {
         let turned = rot.x - previousRot; previousRot = rot.x
         let d = Int((rot.x / step).rounded()); if d != detent { detent = d; if wantsOpen { tap() } }
         let gapAngle = dragPoint.map(polar).flatMap { $0.0 < R + 38 ? $0.1 : nil }
-        let over = wantsOpen && gapAngle == nil && !draggingOwnPin && distance > 112 && distance < R + 46
+        let over = wantsOpen && gapAngle == nil && !draggingOwnPin && !isMoving && distance > 112 && distance < R + 46
         if over { pointerAngle = angle }
         hoveredTool = toolUnderPointer
         hover.step(to: over ? 1 : 0, 220, 28, dt, still: still)
@@ -398,6 +456,16 @@ final class RingView: NSView, NSDraggingSource {
             let k = max(0.01, (0.35 + 0.65 * p) * (0.72 + 0.15 * s.grow.x) + s.kick.x * 0.6)
             s.layer.position = viewPoint(q); s.layer.transform = CATransform3DMakeScale(k * Z, k * Z, 1); s.layer.opacity = Float(min(1, max(0, p * 1.7 - 0.5)))
         }
+        // A held pin or tool rides under the pointer, a little larger. Near either end of a long ring, the ring scrolls on.
+        if let m = moving {
+            if slots > shownPins, abs(angle) > 70 { rotTarget += (angle > 0 ? -90 : 90) * dt; bound(); follow() }
+            m.kick.step(to: 0, 420, 17, dt, still: still); m.position = pointer; m.layer.position = viewPoint(pointer)
+            let k = (1.15 + m.kick.x) * Z; m.layer.transform = CATransform3DMakeScale(k, k, 1); m.layer.opacity = 1; m.layer.zPosition = 5
+        }
+        if let t = movingTool {
+            t.position = pointer; t.layer.position = viewPoint(pointer)
+            let k = 0.95 * Z; t.layer.transform = CATransform3DMakeScale(k, k, 1); t.layer.opacity = 1; t.layer.zPosition = 5
+        }
         if let best {
             focused = best; let dx = W - best.position.x, dy = best.position.y - CY, f = (open.x > 0.05 ? 203 : 60) / max(1, hypot(dx, dy))
             focusX.step(to: W - dx * f, 380, 31, dt, still: still); focusY.step(to: CY + dy * f, 380, 31, dt, still: still)
@@ -424,6 +492,8 @@ final class RingView: NSView, NSDraggingSource {
 
     var undoPoint: CGPoint? { message?.undo == nil ? nil : designPoint(CGPoint(x: pill.frame.midX, y: pill.frame.midY)) }
     func toolPoint(_ t: WheelTool) -> CGPoint? { tools.first { $0.tool == t }?.position }
+    func pinPoint(_ pin: Pin) -> CGPoint? { states.first { $0.pin == pin }?.position }
+    var isHolding: Bool { isMoving }
     var debug: (open: Double, rot: Double, target: Double, focused: String, paused: Bool, pins: Int) { (open.x, rot.x, rotTarget, focused?.pin.title ?? "-", link?.isPaused ?? false, states.count) }
 
     /// How far the glass reaches from the screen edge at the height of `p`, swell included.

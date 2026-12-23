@@ -3,7 +3,7 @@ import Combine
 import MacToysKit
 
 /// An app, folder or file on the outer ring.
-struct Pin: Codable, Equatable {
+struct Pin: Codable, Hashable {
     var path: String
 
     var id: String { path }
@@ -82,7 +82,7 @@ final class Store: ObservableObject {
     private let defaults = Preview.isOn ? Preview.scratchDefaults() : ToolDefaults.suite("ring", importingFrom: "dev.local.GlassRing")
     var onLook: (() -> Void)?, onPlace: (() -> Void)?, onTools: (() -> Void)?
 
-    /// Always apps first, then folders and files.
+    /// In the order you arranged them. New apps go after the last app, anything else at the end.
     var pins: [Pin] { willSet { objectWillChange.send() } didSet { save() } }
     var frost: Double { willSet { objectWillChange.send() } didSet { defaults.set(frost, forKey: "frost"); onLook?() } }
     var style: GlassStyle { willSet { objectWillChange.send() } didSet { defaults.set(style.rawValue, forKey: "glassStyle"); onLook?() } }
@@ -92,10 +92,12 @@ final class Store: ObservableObject {
     /// No glass behind the pins; they float on the screen. The tools keep theirs.
     var floating: Bool { willSet { objectWillChange.send() } didSet { defaults.set(floating, forKey: "floatingPins"); onLook?() } }
     var onLeft: Bool { willSet { objectWillChange.send() } didSet { defaults.set(onLeft, forKey: "onLeft"); onPlace?() } }
-    /// The tools on the inner wheel, always in the order `WheelTool` lists them.
+    /// The tools on the inner wheel, in the order you arranged them; one switched on joins at the end.
     private(set) var tools: [WheelTool] { willSet { objectWillChange.send() } didSet { defaults.set(tools.map(\.rawValue), forKey: "tools"); onTools?() } }
     func canToggle(_ t: WheelTool) -> Bool { tools.contains(t) ? tools.count > 1 : tools.count < WheelTool.limit }
-    func toggle(_ t: WheelTool) { if canToggle(t) { let on = Set(tools).symmetricDifference([t]); tools = WheelTool.available.filter(on.contains) } }
+    func toggle(_ t: WheelTool) { if canToggle(t) { tools = tools.contains(t) ? tools.filter { $0 != t } : tools + [t] } }
+    /// The same tools in a new order (dragged around the wheel).
+    func reorder(_ order: [WheelTool]) { if order.count == tools.count, Set(order) == Set(tools) { tools = order } }
     var delay: Double { willSet { objectWillChange.send() } didSet { defaults.set(delay, forKey: "openDelay") } }
     var haptics: Bool { willSet { objectWillChange.send() } didSet { defaults.set(haptics, forKey: "haptics") } }
 
@@ -105,10 +107,10 @@ final class Store: ObservableObject {
         let stored = defaults
         func saved<T: RawRepresentable>(_ key: String, _ fallback: T) -> T where T.RawValue == String { stored.string(forKey: key).flatMap(T.init(rawValue:)) ?? fallback }
         style = saved("glassStyle", .dock); theme = saved("glassTheme", .system); edgeLength = saved("edgeLength", .medium); edgeLook = saved("edgeLook", .faint); onLeft = defaults.bool(forKey: "onLeft"); floating = defaults.bool(forKey: "floatingPins")
-        let chosen = stored.stringArray(forKey: "tools")?.compactMap(WheelTool.init), usable = WheelTool.available.filter { chosen?.contains($0) ?? true }
+        let chosen = stored.stringArray(forKey: "tools")?.compactMap(WheelTool.init), usable = chosen.map { c in c.filter(WheelTool.available.contains) } ?? WheelTool.available
         tools = Array((usable.isEmpty ? WheelTool.available : usable).prefix(WheelTool.limit))
         let list = defaults.stringArray(forKey: "pinnedPaths").map { $0.map(Pin.init(path:)) } ?? Self.fromVersion01(defaults.data(forKey: "pins")) ?? Self.starter()
-        pins = list.filter(\.isApp) + list.filter { !$0.isApp }
+        pins = list
         save()
     }
     private func save() { defaults.set(pins.map(\.path), forKey: "pinnedPaths") }
