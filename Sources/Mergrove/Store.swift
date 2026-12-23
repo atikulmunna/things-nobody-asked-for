@@ -134,7 +134,13 @@ final class Store {
 
     // MARK: Moving around
 
-    func open(_ route: Route) { if path.last != route { withAnimation(.smooth(duration: 0.28)) { path.append(route); editingPins = false } } }
+    func open(_ link: Route) {
+        // A link that names the default branch leads to the same page as one that names none.
+        let route = if case .repo(let id, let tab, let ref) = link, ref == repos[id]?.defaultBranch { Route.repo(id, tab) } else { link }
+        if path.last != route { withAnimation(.smooth(duration: 0.28)) { path.append(route); editingPins = false } }
+    }
+    /// Keeps "Open on GitHub" true when you switch tabs or branches within a page.
+    func moved(to route: Route) { if path.last?.repo == route.repo { path[path.count - 1] = route } }
     func back() { if !path.isEmpty { withAnimation(.smooth(duration: 0.24)) { _ = path.removeLast() } } }
     func show(_ page: Page) {
         withAnimation(.smooth(duration: 0.24)) {
@@ -415,7 +421,22 @@ final class Store {
         let raw = try await github().log(repo, job: job)
         return await Task.detached { LogText.parse(raw) }.value
     }
-    func readme(_ repo: String) async throws -> String { String(decoding: try await github().raw("repos/\(repo)/readme"), as: UTF8.self) }
+    func readme(_ repo: String, ref: String = "HEAD") async throws -> String {
+        do { return String(decoding: try await github().raw("repos/\(repo)/readme" + (ref == "HEAD" ? "" : "?ref=\(Self.escape(ref))")), as: UTF8.self) }
+        catch GitHubError.server(404) { throw GitHubError.refused("There is no readme here. The files are under Code.") }
+    }
+    func branches(_ repo: String, search: String? = nil) async throws -> Branches {
+        let answer: API.BranchAnswer = try await github().query(API.branches, search.map { parts(repo).merging(["q": $0]) { $1 } } ?? parts(repo))
+        guard let found = answer.model(searched: search != nil) else { throw GitHubError.server(404) }
+        if search == nil { kept["branches/\(repo)"] = found }
+        return found
+    }
+    /// Where a link's branch ends and its path begins. An empty path means the link names only a branch.
+    func place(_ repo: String, _ path: String, ref: String) async throws -> (ref: String, path: String) {
+        guard ref != "HEAD", ref != repos[repo]?.defaultBranch, !(ref.count == 40 && ref.allSatisfy(\.isHexDigit)), let next = path.split(separator: "/").first else { return (ref, path) }
+        let refs: [API.GitRef] = (try? await github().get("repos/\(repo)/git/matching-refs/heads/\(Self.escape("\(ref)/\(next)"))?per_page=100")) ?? []
+        return API.split("\(ref)/\(path)", branches: refs.map { String($0.ref.dropFirst("refs/heads/".count)) }) ?? (ref, path)
+    }
     func folder(_ repo: String, _ path: String, ref: String = "HEAD") async throws -> [API.Entry] {
         let entries: [API.Entry] = try await github().get(Self.contents(repo, path, ref))
         return entries.sorted { ($0.isFolder ? 0 : 1, $0.name.lowercased()) < ($1.isFolder ? 0 : 1, $1.name.lowercased()) }
@@ -428,8 +449,8 @@ final class Store {
     private static func contents(_ repo: String, _ path: String, _ ref: String) -> String {
         "repos/\(repo)/contents/\(escape(path))" + (ref == "HEAD" ? "" : "?ref=\(escape(ref))")
     }
-    func repoFile(_ repo: String, _ path: String) async -> Data? {
-        try? await file(repo, path.split(separator: "/").filter { $0 != "." }.joined(separator: "/"))
+    func repoFile(_ repo: String, _ path: String, ref: String) async -> Data? {
+        try? await file(repo, path.split(separator: "/").filter { $0 != "." }.joined(separator: "/"), ref: ref)
     }
     func release(_ repo: String, _ id: Int) async throws -> API.Release { try await github().get("repos/\(repo)/releases/\(id)") }
     nonisolated static func escape(_ path: String) -> String {

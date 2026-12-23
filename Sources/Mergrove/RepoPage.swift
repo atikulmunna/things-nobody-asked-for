@@ -4,6 +4,8 @@ struct RepoPage: View {
     @Environment(Store.self) private var store
     let id: String
     @State var tab: RepoTab
+    /// The branch or commit the readme and the files come from.
+    @State var ref = "HEAD"
     @State private var open = true
 
     private var repo: Repo { store.repos[id] ?? Repo(id: id) }
@@ -42,6 +44,7 @@ struct RepoPage: View {
                                  (.runs, "Runs", .runs), (.code, "Code", .code)], selection: $tab)
                     Spacer()
                     if tab == .pulls || tab == .issues { Tabs(items: [(true, "Open"), (false, "Closed")], selection: $open) }
+                    if tab == .readme || tab == .code { BranchButton(repo: id, ref: $ref) }
                 }
                 .padding(.top, 10)
             }
@@ -51,13 +54,14 @@ struct RepoPage: View {
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .onAppear { store.loadCounts() }
+        .onChange(of: Route.repo(id, tab, ref: ref)) { store.moved(to: $1) }
     }
 
     @ViewBuilder private var content: some View {
         switch tab {
         case .readme:
-            Loaded("readme/\(id)") { try await store.readme(id) } content: { text in
-                page { MarkdownView(source: text, repo: id, breaks: false, skipTitle: repo.name).frame(maxWidth: .infinity, alignment: .leading) }
+            Loaded("readme/\(id)/\(ref)") { try await store.readme(id, ref: ref) } content: { text in
+                page { MarkdownView(source: text, repo: id, ref: ref, breaks: false, skipTitle: repo.name).frame(maxWidth: .infinity, alignment: .leading) }.id(ref)
             }
         case .pulls:
             Loaded("pulls/\(id)/\(open)") { try await store.pulls(id, open: open) } content: { list($0, "pull requests") }
@@ -72,7 +76,7 @@ struct RepoPage: View {
                     }
                 }
             }
-        case .code: CodeBrowser(repo: id)
+        case .code: CodeBrowser(repo: id, ref: ref).id(ref)
         }
     }
 
@@ -104,15 +108,26 @@ private struct RunRow: View {
     }
 }
 
-/// A file reached through a link, with its neighbours beside it.
+/// A file, folder or branch reached through a link.
 struct FilePage: View {
+    @Environment(Store.self) private var store
+    let repo: String, path: String, ref: String
+    var body: some View {
+        Loaded("place/\(repo)/\(ref)/\(path)") { try await store.place(repo, path, ref: ref) } content: { place in
+            if place.path.isEmpty { RepoPage(id: repo, tab: .readme, ref: place.ref) } else { FileView(repo: repo, path: place.path, ref: place.ref) }
+        }
+    }
+}
+
+/// A file with its neighbours beside it.
+private struct FileView: View {
     @Environment(Store.self) private var store
     let repo: String, path: String, ref: String
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(path.repoName).font(.pageTitle).foregroundStyle(Palette.mist)
-                Button("\(repo.repoName)\(ref == "HEAD" ? "" : " at \(ref.prefix(12))")") { store.open(.repo(repo, .code)) }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.lichen)
+                Button("\(repo.repoName)\(ref == "HEAD" ? "" : " at \(ref.prefix(12))")") { store.open(.repo(repo, .code, ref: ref)) }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.lichen)
             }
             .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 14)
             Line(light: 0.2)
@@ -167,7 +182,7 @@ struct CodeBrowser: View {
         if let image = ["png", "jpg", "jpeg", "gif", "webp", "svg", "icns", "ico"].contains((path as NSString).pathExtension.lowercased()) ? NSImage(data: data) : nil {
             Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: image.size.width, maxHeight: image.size.height).padding(30)
         } else if path.lowercased().hasSuffix(".md") {
-            ScrollView { MarkdownView(source: String(decoding: data, as: UTF8.self), repo: repo, folder: path.split(separator: "/").dropLast().joined(separator: "/"), breaks: false).padding(30).frame(maxWidth: .infinity, alignment: .leading) }
+            ScrollView { MarkdownView(source: String(decoding: data, as: UTF8.self), repo: repo, ref: ref, folder: path.split(separator: "/").dropLast().joined(separator: "/"), breaks: false).padding(30).frame(maxWidth: .infinity, alignment: .leading) }
         } else if code.lines.isEmpty {
             Empty(text: "This file can't be shown as text")
         } else {

@@ -3,36 +3,39 @@ import SwiftUI
 /// Turns GitHub-flavoured Markdown into native views. Foundation does the parsing; this groups its output into blocks.
 enum Markdown {
     struct Item: Identifiable { let id: Int; let block: Block; let quoted: Bool }
+    /// Words and pictures, one below the other.
+    typealias Cell = [Piece]
+    enum Piece { case text(AttributedString), image(URL, alt: String, size: CGSize, link: URL?) }
     enum Block {
         case text(AttributedString)
         case heading(Int, AttributedString)
         case item(depth: Int, marker: String, AttributedString)
         case code(String, language: String?)
         case diagram(String)
-        case table([[AttributedString]])
-        case image(URL, alt: String)
+        case table([[Cell]])
+        case image(URL, alt: String, size: CGSize, link: URL?)
         case rule
     }
 
     @MainActor private static var cache: [String: [Item]] = [:]
 
     /// Comments keep single line breaks, the way GitHub shows them; README files don't.
-    @MainActor static func items(_ source: String, repo: String, folder: String = "", breaks: Bool) -> [Item] {
-        let key = "\(repo)\(folder)\(breaks)\(source)"
+    @MainActor static func items(_ source: String, repo: String, ref: String = "HEAD", folder: String = "", breaks: Bool) -> [Item] {
+        let key = "\(repo) \(ref) \(folder)\(breaks)\(source)"
         if let known = cache[key] { return known }
         if cache.count > 300 { cache.removeAll() }
-        let made = blocks(tidy(source, breaks: breaks), repo: repo, folder: folder)
+        let made = blocks(tidy(source, breaks: breaks), repo: repo, ref: ref, folder: folder)
         cache[key] = made
         return made
     }
 
-    static func blocks(_ source: String, repo: String, folder: String = "") -> [Item] {
+    static func blocks(_ source: String, repo: String, ref: String = "HEAD", folder: String = "") -> [Item] {
         guard let parsed = try? AttributedString(markdown: source, options: .init(allowsExtendedAttributes: true, interpretedSyntax: .full)) else {
             return [Item(id: 0, block: .text(AttributedString(source)), quoted: false)]
         }
         var items: [Item] = [], marked = Set<Int>(), rows: [[AttributedString]] = [], tableID: Int?, tableQuoted = false
         func add(_ block: Block, _ quoted: Bool) { items.append(Item(id: items.count, block: block, quoted: quoted)) }
-        func endTable() { if !rows.isEmpty { add(.table(rows), tableQuoted) }; rows = []; tableID = nil }
+        func endTable() { if !rows.isEmpty { add(.table(rows.map { $0.map { cell($0, repo, folder, ref) } }), tableQuoted) }; rows = []; tableID = nil }
 
         for (intent, range) in parsed.runs[\.presentationIntent] {
             let parts = intent?.components ?? []
@@ -63,7 +66,7 @@ enum Markdown {
                 if table != tableID { endTable(); tableID = table; tableQuoted = quoted }
                 while rows.count <= row { rows.append([]) }
                 while rows[row].count <= column { rows[row].append(AttributedString()) }
-                rows[row][column].append(link(text, repo, folder))
+                rows[row][column].append(text)
                 continue
             }
             endTable()
@@ -75,11 +78,12 @@ enum Markdown {
             }
 
             for run in text.runs where run.imageURL != nil {
-                if let url = run.imageURL, !isBadge(url) { add(.image(url.host() == nil ? URL(string: Store.escape(resolve(url, folder))) ?? url : url, alt: String(text[run.range].characters)), quoted) }
+                if let url = run.imageURL, !isBadge(url) { let (place, size, link) = picture(url, folder); add(.image(place, alt: String(text[run.range].characters), size: size, link: target(link, repo, folder, ref)), quoted) }
             }
-            for range in text.runs.filter({ $0.imageURL != nil }).map(\.range).reversed() { text.removeSubrange(range) }
+            let pictures = text.runs.filter { $0.imageURL != nil }.map(\.range)
+            if !pictures.isEmpty { for range in pictures.reversed() { text.removeSubrange(range) }; trim(&text) }
             guard !String(text.characters).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-            text = link(text, repo, folder)
+            text = link(text, repo, folder, ref)
             if let heading { add(.heading(heading, text), quoted) }
             else if depth > 0 {
                 for (box, sign) in [("[ ] ", "☐"), ("[x] ", "☑"), ("[X] ", "☑")] where String(text.characters.prefix(4)) == box {
@@ -93,8 +97,39 @@ enum Markdown {
         return items
     }
 
+    private static func cell(_ text: AttributedString, _ repo: String, _ folder: String, _ ref: String) -> Cell {
+        var pieces: Cell = [], words = AttributedString()
+        func endWords() {
+            // `breakCells` left these where the line breaks were.
+            for mark in [" \u{E002} ", "\u{E002} ", " \u{E002}", "\u{E002}"] { while let range = words.range(of: mark) { words.replaceSubrange(range, with: AttributedString("\n")) } }
+            trim(&words)
+            if !words.characters.isEmpty { pieces.append(.text(link(words, repo, folder, ref))) }
+            words = AttributedString()
+        }
+        for run in text.runs {
+            guard let url = run.imageURL else { words.append(AttributedString(text[run.range])); continue }
+            endWords()
+            if !isBadge(url) { let (place, size, link) = picture(url, folder); pieces.append(.image(place, alt: String(text[run.range].characters), size: size, link: target(link, repo, folder, ref))) }
+        }
+        endWords()
+        return pieces
+    }
+    private static func trim(_ text: inout AttributedString) {
+        while text.characters.first?.isWhitespace == true { text.characters.removeFirst() }
+        while text.characters.last?.isWhitespace == true { text.characters.removeLast() }
+    }
+    /// Where a picture is, the size its <img> tag asked for and the link around it, which `clean` hid in the address.
+    private static func picture(_ url: URL, _ folder: String) -> (URL, CGSize, link: URL?) {
+        var url = url, size = CGSize.zero, link: URL?
+        if let wanted = url.fragment()?.wholeMatch(of: /mergrove=(\d+)x(\d+)(?:,(.+))?/), let plain = URL(string: String(url.absoluteString.prefix { $0 != "#" })) {
+            url = plain; size = CGSize(width: Double(wanted.output.1) ?? 0, height: Double(wanted.output.2) ?? 0)
+            link = wanted.output.3.flatMap { String($0).removingPercentEncoding }.flatMap { URL(string: $0) }
+        }
+        return (url.host() == nil ? URL(string: Store.escape(resolve(url, folder))) ?? url : url, size, link)
+    }
+
     /// "#12" in prose points at an issue or pull request in the same repository.
-    static func link(_ text: AttributedString, _ repo: String, _ folder: String = "") -> AttributedString {
+    static func link(_ text: AttributedString, _ repo: String, _ folder: String = "", _ ref: String = "HEAD") -> AttributedString {
         var text = text
         let plain = String(text.characters)
         for match in plain.matches(of: /(?:^|[\s(])(#(\d{1,7}))\b/) {
@@ -106,15 +141,16 @@ enum Markdown {
         }
         for run in text.runs {
             guard let link = run.link else { continue }
-            if link.scheme == nil {
-                // A link to another file in the repository opens in the app. One within the page has nowhere to go yet.
-                let path = resolve(link, folder)
-                guard !path.isEmpty else { text[run.range].link = nil; continue }
-                text[run.range].link = URL(string: "https://github.com/\(repo)/blob/HEAD/\(Store.escape(path))")
-            }
-            text[run.range].foregroundColor = Palette.undertone
+            text[run.range].link = target(link, repo, folder, ref)
+            if text[run.range].link != nil { text[run.range].foregroundColor = Palette.undertone }
         }
         return text
+    }
+    /// A link to another file in the repository opens in the app. One within the page has nowhere to go yet.
+    private static func target(_ link: URL?, _ repo: String, _ folder: String, _ ref: String) -> URL? {
+        guard let link, link.scheme == nil else { return link }
+        let path = resolve(link, folder)
+        return path.isEmpty ? nil : URL(string: "https://github.com/\(repo)/blob/\(Store.escape(ref))/\(Store.escape(path))")
     }
 
     /// "../a.md" seen from "docs/guide" to "docs/a.md".
@@ -130,7 +166,7 @@ enum Markdown {
 
     /// Status badges repeat what the app already shows, and loading them tells other sites what you're reading.
     static func isBadge(_ url: URL) -> Bool {
-        let text = url.absoluteString.lowercased()
+        let text = url.absoluteString.prefix { $0 != "#" }.lowercased()
         return text.contains("badge") || text.contains("shields.io") || text.contains("/actions/workflows/")
     }
 
@@ -151,14 +187,31 @@ enum Markdown {
         return out.joined(separator: "\n")
     }
 
+    /// A line break in a table cell can't become a real one, because that would end the row.
+    private static func breakCells(_ text: String) -> String {
+        guard text.contains(/<\/?br\s*\/?>/.ignoresCase()) else { return text }
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init), inTable = false
+        for i in lines.indices {
+            if inTable { inTable = !lines[i].allSatisfy(\.isWhitespace) }
+            else { inTable = i + 1 < lines.count && lines[i].contains("|") && lines[i + 1].contains("|") && lines[i + 1].contains(/^[\s>]*\|?(?:\s*:?-+:?\s*\|)*\s*:?-+:?\s*\|?\s*$/) }
+            if inTable { lines[i] = lines[i].replacing(/[ \t]*<\/?br\s*\/?>[ \t]*/.ignoresCase(), with: " \u{E002} ") }
+        }
+        return lines.joined(separator: "\n")
+    }
+
     private static func clean(_ prose: String, breaks: Bool) -> String {
         var text = prose, spans: [String] = []
         text = text.replacing(/`[^`\n]+`/) { spans.append(String($0.output)); return "\u{E000}\(spans.count - 1)\u{E001}" }
-        text = text.replacing(/<!--[\s\S]*?-->/, with: "")
+        text = breakCells(text.replacing(/<!--[\s\S]*?-->/, with: ""))
         text = text.replacing(/<img\s[^>]*>/.ignoresCase()) { match in
             let tag = match.output
             guard let source = tag.firstMatch(of: /src\s*=\s*["']([^"']+)["']/.ignoresCase())?.output.1 else { return "" }
-            return "![\(tag.firstMatch(of: /alt\s*=\s*["']([^"']*)["']/.ignoresCase())?.output.1 ?? "Image")](\(source))"
+            // Sizes in percent say nothing here, so only plain numbers count.
+            func number(_ found: Substring?) -> Int { found.flatMap { Int($0) }.map { min($0, 4000) } ?? 0 }
+            let width = number(tag.firstMatch(of: /\swidth\s*=\s*["']?(\d+)(?:px)?["'\s\/>]/.ignoresCase())?.output.1)
+            let height = number(tag.firstMatch(of: /\sheight\s*=\s*["']?(\d+)(?:px)?["'\s\/>]/.ignoresCase())?.output.1)
+            let size = width + height == 0 || source.contains("#") ? "" : "#mergrove=\(width)x\(height)"
+            return "![\(tag.firstMatch(of: /alt\s*=\s*["']([^"']*)["']/.ignoresCase())?.output.1 ?? "Image")](\(source)\(size))"
         }
         text = text.replacing(/<a\s[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/.ignoresCase()) { match in
             // Rows of buttons lose their boxes here, so the space between them does the separating.
@@ -171,6 +224,17 @@ enum Markdown {
         text = text.replacing(/<br\s*\/?>/.ignoresCase(), with: "  \n")
         text = text.replacing(/<\/?(?:b|strong)>/.ignoresCase(), with: "**")
         text = text.replacing(/<\/?[a-zA-Z][a-zA-Z0-9]*(?:\s[^>]*)?\/?>/, with: "")
+        // The parser forgets a picture inside a link, so the picture takes the link along in its address.
+        // Badges and pictures from other sites stay links made of words.
+        text = text.replacing(/\[((?:\s*!\[[^\]]*\]\([^()\s]+(?:\s+"[^"]*")?\))+)\s*\]\(([^()\s]+)(?:\s+"[^"]*")?\)/) { match in
+            let pictures = match.output.1.matches(of: /\]\(([^()\s]+)/).map { URL(string: String($0.output.1)) }
+            guard pictures.allSatisfy({ $0.map { !isBadge($0) && RemoteImage.isTrusted($0) } ?? false }),
+                  let link = String(match.output.2).addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return String(match.output.0) }
+            return String(match.output.1).replacing(/\]\(([^()\s#]+)(#[^()\s]*)?/) { found in
+                let size = found.output.2.flatMap { $0.wholeMatch(of: /#mergrove=\d+x\d+/) }.map { String($0.output) } ?? "#mergrove=0x0"
+                return "](\(found.output.1)\(size),\(link)"
+            }
+        }
         if breaks { text = text.replacing(/([^\n])\n(?=[^\n])/) { "\($0.output.1)  \n" } }
         return text.replacing(/\x{E000}(\d+)\x{E001}/) { spans[Int($0.output.1) ?? 0] }
     }
@@ -179,13 +243,14 @@ enum Markdown {
 struct MarkdownView: View {
     let source: String
     let repo: String
+    var ref = "HEAD"
     var folder = ""
     var breaks = true
     /// A README that opens with the repository's name would repeat the page's own title.
     var skipTitle: String?
 
     private var items: ArraySlice<Markdown.Item> {
-        let all = Markdown.items(source, repo: repo, folder: folder, breaks: breaks)
+        let all = Markdown.items(source, repo: repo, ref: ref, folder: folder, breaks: breaks)
         if let skipTitle, case .heading(1, let text)? = all.first?.block, String(text.characters).caseInsensitiveCompare(skipTitle) == .orderedSame { return all.dropFirst() }
         return all[...]
     }
@@ -225,8 +290,8 @@ struct MarkdownView: View {
         case .code(let code, let language): CodeBlock(text: code, language: language)
         case .diagram(let source): DiagramView(source: source)
         case .table(let rows):
-            TableView(rows: rows)
-        case .image(let url, let alt): RemoteImage(url: url, alt: alt, repo: repo)
+            TableView(rows: rows, repo: repo, ref: ref)
+        case .image(let url, let alt, let size, let link): RemoteImage(url: url, alt: alt, repo: repo, ref: ref, size: size, link: link)
         case .rule: Rectangle().fill(Palette.line).frame(height: 1).padding(.vertical, 6)
         }
     }
@@ -234,7 +299,8 @@ struct MarkdownView: View {
 
 /// A table as wide as its words need. Long cells wrap; one with too many columns scrolls sideways.
 private struct TableView: View {
-    let rows: [[AttributedString]]
+    let rows: [[Markdown.Cell]]
+    let repo: String, ref: String
     @State private var width: CGFloat = 640
 
     var body: some View {
@@ -244,7 +310,7 @@ private struct TableView: View {
                 Line()
                 ForEach(rows.indices, id: \.self) { r in
                     ForEach(0..<columns, id: \.self) { c in
-                        Text(c < rows[r].count ? rows[r][c] : "").fontWeight(r == 0 ? .medium : .regular)
+                        cell(c < rows[r].count ? rows[r][c] : []).fontWeight(r == 0 ? .medium : .regular)
                     }
                 }
             }
@@ -252,6 +318,20 @@ private struct TableView: View {
         }
         .scrollIndicators(.never)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+    @ViewBuilder private func cell(_ pieces: Markdown.Cell) -> some View {
+        if pieces.count == 1, case .text(let text) = pieces[0] { Text(text) }
+        else if pieces.isEmpty { Text("") }
+        else {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(pieces.indices, id: \.self) { i in
+                    switch pieces[i] {
+                    case .text(let text): Text(text)
+                    case .image(let url, let alt, let size, let link): RemoteImage(url: url, alt: alt, repo: repo, ref: ref, size: size, link: link, inCell: true)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -306,36 +386,62 @@ struct RemoteImage: View {
     let url: URL
     let alt: String
     let repo: String
+    var ref = "HEAD"
+    /// What the page asks for; zero where it doesn't say.
+    var size = CGSize.zero
+    /// Where a click on it goes, such as a download button's file.
+    var link: URL?
+    /// A table measures its cells, so a picture in one has a fixed size.
+    var inCell = false
     @State private var image: NSImage?
     @State private var allowed = false
     @State private var failed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         Group {
-            if let image {
-                Group {
-                    if image.isAnimated, !reduceMotion { AnimatedImage(image: image).aspectRatio(image.size, contentMode: .fit) }
-                    else { Image(nsImage: image).resizable().scaledToFit() }
-                }
-                    .frame(maxWidth: min(image.size.width, 740), maxHeight: 460, alignment: .leading)
-                    .clipShape(.rect(cornerRadius: 8)).accessibilityLabel(alt)
+            if let image, let link {
+                Button { openURL(link) } label: { picture(image) }.buttonStyle(.plain).pointerStyle(.link).help(link.absoluteString)
+            } else if let image {
+                picture(image)
             } else if failed {
-                Link("Picture: \(alt)", destination: url).foregroundStyle(Palette.undertone)
+                Link(link == nil ? "Picture: \(alt)" : alt, destination: link ?? url).foregroundStyle(Palette.undertone)
             } else if !trusted, !allowed {
                 Button("Show picture from \(url.host() ?? "another site")") { allowed = true }.buttonStyle(.plain).foregroundStyle(Palette.undertone)
             } else {
-                RoundedRectangle(cornerRadius: 8).fill(Palette.surface).frame(width: 240, height: 90)
+                RoundedRectangle(cornerRadius: 8).fill(Palette.surface)
+                    .frame(width: size.width > 0 ? min(size.width, limit.width) : inCell ? 64 : 240, height: size.height > 0 ? min(size.height, limit.height) : inCell ? min(max(size.width, 64), limit.width) : 90)
             }
         }
         .task(id: allowed) {
             guard trusted || allowed, image == nil else { return }
-            let data = url.host() == nil ? await store.repoFile(repo, url.relativePath) : await Pictures.shared.data(url)
+            let data = url.host() == nil ? await store.repoFile(repo, url.path(percentEncoded: false), ref: ref) : await Pictures.shared.data(url)
             if let made = data.flatMap(NSImage.init(data:)) { withAnimation { image = made } } else { failed = true }
         }
     }
 
-    private var trusted: Bool {
+    private func picture(_ image: NSImage) -> some View {
+        Group {
+            if image.isAnimated, !reduceMotion { AnimatedImage(image: image).aspectRatio(image.size, contentMode: .fit) }
+            else { Image(nsImage: image).resizable().scaledToFit() }
+        }
+        .frame(maxWidth: shown(image.size).width, maxHeight: shown(image.size).height, alignment: .leading)
+        .frame(width: inCell ? shown(image.size).width : nil, height: inCell ? shown(image.size).height : nil)
+        .clipShape(.rect(cornerRadius: 8)).accessibilityLabel(alt)
+    }
+
+    private var limit: CGSize { inCell ? CGSize(width: 240, height: 240) : CGSize(width: 740, height: size == .zero ? 460 : 900) }
+    /// The size asked for or the picture's own, in its own proportions and never larger than the limit.
+    private func shown(_ own: CGSize) -> CGSize {
+        guard own.width > 0, own.height > 0 else { return .zero }
+        var scale = size.width > 0 ? size.width / own.width : size.height > 0 ? size.height / own.height : 1
+        scale = min(scale, limit.width / own.width, limit.height / own.height)
+        return CGSize(width: own.width * scale, height: own.height * scale)
+    }
+    private var trusted: Bool { Self.isTrusted(url) }
+    /// In the repository itself or on GitHub.
+    nonisolated static func isTrusted(_ url: URL) -> Bool {
         guard let host = url.host() else { return true }
         return url.scheme == "https" && (host == "github.com" || host.hasSuffix(".githubusercontent.com"))
     }

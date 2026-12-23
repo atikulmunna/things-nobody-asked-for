@@ -266,7 +266,8 @@ enum RepoTab: Hashable, Sendable { case readme, pulls, issues, runs, code }
 enum ThreadPart: Hashable, Sendable { case talk, commits, changes, checks }
 
 enum Route: Hashable, Sendable {
-    case repo(String, RepoTab = .readme)
+    /// At a branch or commit; "HEAD" is the default branch.
+    case repo(String, RepoTab = .readme, ref: String = "HEAD")
     case thread(String, Int, ThreadPart = .talk)
     case run(String, Int)
     case commit(String, String)
@@ -276,17 +277,17 @@ enum Route: Hashable, Sendable {
 
     /// The same place on the web, for the "Open on GitHub" button.
     var repo: String {
-        switch self { case .repo(let repo, _), .thread(let repo, _, _), .run(let repo, _), .commit(let repo, _), .release(let repo, _), .file(let repo, _, _): repo }
+        switch self { case .repo(let repo, _, _), .thread(let repo, _, _), .run(let repo, _), .commit(let repo, _), .release(let repo, _), .file(let repo, _, _): repo }
     }
     var web: URL {
         let path = switch self {
-        case .repo(let repo, let tab):
-            repo + (tab == .pulls ? "/pulls" : tab == .issues ? "/issues" : tab == .runs ? "/actions" : "")
+        case .repo(let repo, let tab, let ref):
+            repo + (tab == .pulls ? "/pulls" : tab == .issues ? "/issues" : tab == .runs ? "/actions" : ref == "HEAD" ? "" : "/tree/\(Store.escape(ref))")
         case .thread(let repo, let number, _): "\(repo)/issues/\(number)"
         case .run(let repo, let id): "\(repo)/actions/runs/\(id)"
         case .commit(let repo, let sha): "\(repo)/commit/\(sha)"
         case .release(let repo, _): "\(repo)/releases"
-        case .file(let repo, let path, let ref): "\(repo)/blob/\(ref)/\(Store.escape(path))"
+        case .file(let repo, let path, let ref): "\(repo)/blob/\(Store.escape(ref))/\(Store.escape(path))"
         }
         return URL(string: "https://github.com/\(path)") ?? URL(string: "https://github.com")!
     }
@@ -312,6 +313,9 @@ enum Route: Hashable, Sendable {
         case "actions":
             if parts.count > 4, parts[3] == "runs", let id = Int(parts[4]) { self = .run(repo, id) } else { self = .repo(repo, .runs) }
         case "blob" where parts.count > 4: self = .file(repo, parts[4...].joined(separator: "/"), ref: parts[3])
+        case "tree" where parts.count == 4: self = .repo(repo, .readme, ref: parts[3])
+        // The rest is a folder, or more of the branch's name. `Store.place` finds out.
+        case "tree" where parts.count > 4: self = .file(repo, parts[4...].joined(separator: "/"), ref: parts[3])
         case "tree": self = .repo(repo, .code)
         default: return nil
         }

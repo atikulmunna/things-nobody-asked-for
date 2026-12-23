@@ -107,6 +107,27 @@ struct LinkTests {
         #expect(text.runs.compactMap(\.link).map(\.absoluteString) == ["https://github.com/a/b/blob/HEAD/docs/x%20y.md", "https://c.com"])
         #expect(Route.file("a/b", "docs/x y.md").web.absoluteString == "https://github.com/a/b/blob/HEAD/docs/x%20y.md")
     }
+    @Test func branchLinksOpenThatBranch() {
+        #expect(route("https://github.com/a/b/tree/mactoys") == .repo("a/b", .readme, ref: "mactoys"))
+        #expect(route("https://github.com/a/b/tree/fix%2312") == .repo("a/b", .readme, ref: "fix#12"))
+        #expect(route("https://github.com/a/b/tree/main/docs") == .file("a/b", "docs", ref: "main"))
+        #expect(Route.repo("a/b", .code, ref: "feature/x#1").web.absoluteString == "https://github.com/a/b/tree/feature/x%231")
+        let text = Markdown.link(try! AttributedString(markdown: "[a](docs/a.md)"), "a/b", "", "feature/x")
+        #expect(text.runs.compactMap(\.link).map(\.absoluteString) == ["https://github.com/a/b/blob/feature/x/docs/a.md"])
+    }
+    @Test func branchNamesMayContainSlashes() {
+        let names = ["feature/x", "feature/x-2", "feature/x/deep"]
+        #expect(API.split("feature/x/docs/a.md", branches: names)! == ("feature/x", "docs/a.md"))
+        #expect(API.split("feature/x/deep/a.md", branches: names)! == ("feature/x/deep", "a.md"))
+        #expect(API.split("feature/x-2", branches: names)! == ("feature/x-2", "")); #expect(API.split("main/docs", branches: names) == nil)
+    }
+    @Test func branchesAreSortedNewestFirstAfterTheDefault() {
+        let list = Branches(main: "main", found: [("old", 1), ("main", 2), ("new", 9)].map { Branch(name: $0.0, updated: Date(timeIntervalSince1970: $0.1)) }, total: 3)
+        #expect(list.found.map(\.name) == ["main", "new", "old"] && list.matching("LD").map(\.name) == ["old"])
+        let some = [Branch(name: "a", updated: .now), Branch(name: "b", updated: nil)]
+        #expect(Branches(main: "m", found: some, total: 900).found.map(\.name) == ["m", "a", "b"])
+        #expect(Branches(main: "m", found: some, total: 2, searched: true).found.map(\.name) == ["a", "b"])
+    }
     @Test func otherLinksDoNot() {
         for link in ["https://example.com/a/b", "http://github.com/a/b", "https://github.com/settings/tokens", "https://github.com/a",
                      "https://github.com.evil.com/a/b"] { #expect(route(link) == nil, "\(link)") }
@@ -119,6 +140,12 @@ struct LinkTests {
 }
 
 struct TextTests {
+    func piece(_ piece: Markdown.Piece) -> String {
+        switch piece {
+        case .text(let text): String(text.characters)
+        case .image(let url, let alt, let size, let link): "image:\(alt):\(url.absoluteString)" + (size == .zero ? "" : ":\(Int(size.width))x\(Int(size.height))") + (link.map { "->\($0.absoluteString)" } ?? "")
+        }
+    }
     func blocks(_ text: String, breaks: Bool = false) -> [String] {
         Markdown.blocks(Markdown.tidy(text, breaks: breaks), repo: "a/b").map {
             switch $0.block {
@@ -127,8 +154,8 @@ struct TextTests {
             case .item(let d, let m, let t): "\(d)\(m):\(String(t.characters))"
             case .code(let c, _): "code:\(c)"
             case .diagram: "diagram"
-            case .table(let rows): "table:" + rows.map { $0.map { String($0.characters) }.joined(separator: "|") }.joined(separator: "/")
-            case .image(let url, let alt): "image:\(alt):\(url.absoluteString)"
+            case .table(let rows): "table:" + rows.map { $0.map { $0.map(piece).joined(separator: "+") }.joined(separator: "|") }.joined(separator: "/")
+            case .image(let url, let alt, let size, let link): piece(.image(url, alt: alt, size: size, link: link))
             case .rule: "rule"
             }
         }
@@ -143,6 +170,26 @@ struct TextTests {
         #expect(blocks("<h2 align=\"center\">Name</h2>\n<!-- hidden -->\n<img src=\"docs/a.png\" alt=\"Shot\">") == ["h2:Name", "image:Shot:docs/a.png"])
         #expect(blocks("![CI](https://img.shields.io/x.svg)") == [])
         #expect(blocks("Use `Array<Int>` and <https://a.com>") == ["text:Use Array<Int> and https://a.com"])
+    }
+    @Test func tablesKeepPicturesAndLineBreaks() {
+        #expect(blocks("| Tool | Branch |\n|:---:|---|\n| <img src=\"icons/a.png\" width=\"64\" alt=\"Icon\"><br>**A** | [`a`](https://github.com/a/b/tree/a) |\n| one<br/>two <br> three | |")
+            == ["table:Tool|Branch/image:Icon:icons/a.png:64x0+A|a/one\ntwo\nthree"])
+        #expect(blocks("a | b\n--|--\n1<br>2 | 3\n\nfour<br>five") == ["table:a|b/1\n2|3", "text:four\nfive"])
+        #expect(blocks("| a |\n|---|\n| ![CI](https://img.shields.io/x.svg) x |") == ["table:a/x"])
+    }
+    @Test func picturesKeepTheirSize() {
+        #expect(blocks("<img width=160 src='a.png'>") == ["image:Image:a.png:160x0"]); #expect(blocks("<img src=\"a.png\" height=\"40px\" data-width=\"9\">") == ["image:Image:a.png:0x40"])
+        #expect(blocks("<img src=\"a.png\" width=\"50%\">") == ["image:Image:a.png"])
+    }
+    @Test func picturesKeepTheirLinks() {
+        #expect(blocks("<p align=\"center\">\n  <a href=\"https://github.com/a/b/releases/download/v1/A.dmg\"><img src=\"docs/download.png\" width=\"208\" alt=\"Download\"></a>\n</p>")
+            == ["image:Download:docs/download.png:208x0->https://github.com/a/b/releases/download/v1/A.dmg"])
+        #expect(blocks("[![Shot](a.png)](docs/b.md) and [![Top](c.png)](#top)") == ["image:Shot:a.png->https://github.com/a/b/blob/HEAD/docs/b.md", "image:Top:c.png", "text:and"])
+        #expect(blocks("| a |\n|---|\n| [![Get](g.png)](https://a.com/x) |") == ["table:a/image:Get:g.png->https://a.com/x"])
+        #expect(blocks("[![A](a.png#gh-dark-mode-only) ![B](b.png \"B\")](https://a.com/badge) text") == ["image:A:a.png->https://a.com/badge", "image:B:b.png->https://a.com/badge", "text:text"])
+        // Nothing from another site loads on its own, so these stay words that link.
+        #expect(blocks("[![CI](https://img.shields.io/x.svg)](https://a.com) [![Tip](https://b.com/tip.png)](https://b.com)") == ["text:CI Tip"])
+        #expect(blocks("`[![A](a.png)](b)`") == ["text:[![A](a.png)](b)"])
     }
     @Test func commentsKeepLineBreaks() {
         #expect(blocks("one\ntwo", breaks: true) == ["text:one\ntwo"]); #expect(blocks("one\ntwo") == ["text:one two"])

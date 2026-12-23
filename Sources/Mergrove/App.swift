@@ -35,7 +35,7 @@ struct RouteView: View {
     let route: Route
     var body: some View {
         switch route {
-        case .repo(let id, let tab): RepoPage(id: id, tab: tab)
+        case .repo(let id, let tab, let ref): RepoPage(id: id, tab: tab, ref: ref)
         case .thread(let repo, let number, let part): ThreadPage(repo: repo, number: number, part: part)
         case .run(let repo, let id): RunPage(repo: repo, id: id)
         case .commit(let repo, let sha): CommitPage(repo: repo, sha: sha)

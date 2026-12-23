@@ -7,6 +7,10 @@
 <p align="center">GitHub as a native Mac app: your repositories, reviews and workflow runs, without the clutter.</p>
 
 <p align="center">
+  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mergrove-v1.0.1/Mergrove-1.0.1.dmg"><img src="docs/download.png" width="208" alt="Download Mergrove for Mac"></a>
+</p>
+
+<p align="center">
   <img src="docs/home.png" width="760" alt="Mergrove's Home: six pinned repositories as colored cards, two of them with a workflow running and the time left, one failed, above your pull requests and unread notifications">
 </p>
 
@@ -20,7 +24,8 @@ away and stays in the app. It's written in Swift and SwiftUI, on true black with
 - **Inbox**: notifications grouped by repository, with a reader beside the list.
 - **Repositories** and **Shared**: your own repositories, and other people's that you have access to. The mark
   in front of a name says whose it is: a dot for yours, a ring for shared with you, a fork for a copy of yours.
-- **Inside a repository**: the readme, pull requests, issues, workflow runs and code.
+- **Inside a repository**: the readme, pull requests, issues, workflow runs and code. The button at the right end
+  of the tabs switches the readme and the code to another branch.
 - **Readmes and comments** are drawn natively, with tables, task lists, images and Mermaid diagrams.
 - **Code** is colored for about 35 languages, in files, diffs and code blocks.
 
@@ -71,7 +76,7 @@ the website's job. The arrow at the top right opens the page you're on in your b
 
 ## Install
 
-Download `Mergrove-1.0.0.dmg` from the [1.0.0 release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mergrove-v1.0.0),
+Download `Mergrove-1.0.1.dmg` from the [1.0.1 release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mergrove-v1.0.1),
 open it and drag Mergrove into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then
