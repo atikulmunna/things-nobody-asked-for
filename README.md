@@ -2,6 +2,8 @@
 
 A read-only Android app for checking your AWS account from your phone: S3 buckets, SQS queues, and CloudWatch alarms, metrics and logs. AMOLED black with the AWS palette.
 
+<a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/cloudboard-v1.0.0/cloudBoard.apk"><img src="docs/download.png" width="236" alt="Download cloudBoard for Android"></a>
+
 <p>
   <img src="docs/screenshots/home.png" width="24%" alt="Home">
   <img src="docs/screenshots/s3.png" width="24%" alt="S3 bucket">
