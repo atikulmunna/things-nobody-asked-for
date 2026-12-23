@@ -7,6 +7,10 @@
 <p align="center">Small tools that make the Mac work the way I want, in one menu bar app, like PowerToys on Windows.</p>
 
 <p align="center">
+  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mactoys-v1.0.7-c/macToys-1.0.7-c.dmg"><img src="docs/download.png" width="208" alt="Download macToys for Mac"></a>
+</p>
+
+<p align="center">
   <img src="docs/settings-general.png" width="760" alt="macToys Settings: the General page, with Clipboard History, Glass Notch, Always on Top, Glass Ring and Xcode Terminal, each with an on/off switch">
 </p>
 
