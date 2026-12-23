@@ -135,7 +135,7 @@ that comes out of the edge only when you want it.
 <br clear="right">
 
 <p align="center">
-  <img src="docs/settings-glass-ring.png" width="560" alt="Glass Ring settings: the pinned apps and folders, each with a remove button, and Pin App or Folder">
+  <img src="docs/settings-glass-ring.png" width="560" alt="Glass Ring settings: the quick actions for the inner wheel, each with a switch, and the glass style, frost and appearance">
 </p>
 
 ## Xcode Terminal
