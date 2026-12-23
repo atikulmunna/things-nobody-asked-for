@@ -1,0 +1,163 @@
+import Foundation
+import Testing
+@testable import Mergrove
+
+@MainActor struct RunTests {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    func demo(_ t: Double, failing: String? = nil) -> Run {
+        DemoRun(id: 1, workflow: "Tests", plan: DemoFeed.tests, start: start, failing: failing).run(at: start + t)
+    }
+    func runs(_ rows: [(workflow: Int, status: String, conclusion: String?, branch: String)]) throws -> [API.WorkflowRun] {
+        let list: [[String: Any]] = rows.enumerated().map { i, r in
+            ["id": i, "workflow_id": r.workflow, "run_number": i, "name": "W", "head_branch": r.branch, "status": r.status,
+             "conclusion": r.conclusion as Any? ?? NSNull(), "created_at": "2026-12-23T10:00:00Z",
+             "run_started_at": "2026-12-23T10:00:00Z", "updated_at": "2026-12-23T10:02:00Z"]
+        }
+        let decoded: API.Runs = try GitHubClient.decode(JSONSerialization.data(withJSONObject: ["workflow_runs": list]))
+        return decoded.workflowRuns
+    }
+    let now = ISO8601DateFormatter().date(from: "2026-12-24T10:00:00Z")!
+
+    @Test func ringsHaveOneArcPerJob() {
+        let arcs = demo(20).arcs
+        #expect(arcs.map(\.phase) == [.passed, .running, .waiting] && arcs[1].progress == 0.5 && arcs[2].progress == 0)
+        let failed = demo(300, failing: "Integration tests")
+        #expect(failed.arcs.map(\.phase) == [.passed, .failed] && failed.culprit == "Integration tests")
+        var wide = demo(20); wide.jobs = Array(repeating: wide.jobs[0], count: 20)
+        #expect(wide.arcs.count == 1)
+    }
+    @Test func timeLeftReadsNaturally() {
+        #expect(Format.remaining(demo(22), at: start + 22) == "1 min left")
+        #expect(Format.remaining(demo(25), at: start + 25) == "50 sec left")
+        #expect(Format.remaining(demo(74), at: start + 74) == "Almost done")
+        #expect(Format.remaining(demo(74), at: start + 200) == "Slower than usual")
+        var run = demo(74); run.typical = nil
+        #expect(Format.remaining(run, at: start + 74) == "1m 14s so far")
+    }
+    @Test func aPassingScheduledJobDoesNotHideAFailure() throws {
+        let list = try runs([(1, "completed", "success", "main"), (2, "completed", "failure", "main"), (2, "completed", "success", "main")])
+        #expect(API.pick(list, defaultBranch: "main", now: now)?.id == 1)
+    }
+    @Test func aFixedOrSideBranchFailureIsNotShown() throws {
+        let fixed = try runs([(1, "completed", "success", "main"), (2, "completed", "success", "main"), (2, "completed", "failure", "main")])
+        #expect(API.pick(fixed, defaultBranch: "main", now: now)?.id == 0)
+        let side = try runs([(1, "completed", "success", "main"), (2, "completed", "failure", "try-it")])
+        #expect(API.pick(side, defaultBranch: "main", now: now)?.id == 0)
+    }
+    @Test func aRunInProgressWins() throws {
+        let list = try runs([(1, "queued", nil, "main"), (2, "in_progress", nil, "x"), (3, "completed", "failure", "main")])
+        #expect(API.pick(list, defaultBranch: "main", now: now)?.id == 1)
+        #expect(API.pick([], defaultBranch: "main") == nil)
+    }
+    @Test func pinning() {
+        let store = Store(environment: ["MERGROVE_DEMO": "1"])
+        store.togglePin("northwind/runbooks"); #expect(store.pinned.last == "northwind/runbooks")
+        store.movePin("northwind/runbooks", to: 0); #expect(store.cards.first?.id == "northwind/runbooks" && store.pinned.count == 7)
+        store.movePin("northwind/runbooks", to: 99); #expect(store.pinned.first == "northwind/runbooks")
+        store.setColor(.teal, for: "northwind/runbooks"); #expect(store.badge("northwind/runbooks") == .teal)
+        store.togglePin("northwind/runbooks"); #expect(!store.isPinned("northwind/runbooks") && store.badge("northwind/runbooks") == nil)
+        store.togglePin("northwind/runbooks"); #expect(store.badge("northwind/runbooks") == .teal)
+    }
+    @Test func everyPinGetsAColorOfItsOwn() {
+        let store = Store(environment: ["MERGROVE_DEMO": "1"]), colors = store.pinned.compactMap(store.badge)
+        #expect(colors.count == 6 && Set(colors).count == 6)
+    }
+    @Test func textIsReadableOnEveryColor() {
+        for color in PinColor.allCases {
+            let parts = [16, 8, 0].map { Double(color.hex >> UInt32($0) & 0xFF) / 255 }.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            let light = 0.2290 * parts[0] + 0.6917 * parts[1] + 0.0793 * parts[2]
+            #expect((color.isBright ? (light + 0.05) / 0.05 : 1.05 / (light + 0.05)) >= 4.5, "\(color.name)")
+        }
+    }
+    @Test func sharedRepositoriesAreSeparate() {
+        let store = Store(environment: ["MERGROVE_DEMO": "1"])
+        #expect(store.list.map(\.owner) == ["sample-user", "sample-user", "sample-user"])
+        #expect(store.sharedGroups.map(\.owner) == ["northwind"] && store.sharedGroups[0].repos.count == 5)
+        store.search = "tiles"; #expect(store.inboxGroups.count == 1 && store.list.isEmpty && store.sharedGroups[0].repos.count == 1)
+    }
+    @Test func pinsWithTheSameNameShowTheirOwner() {
+        let store = Store(environment: ["MERGROVE_DEMO": "1"])
+        #expect(store.cardTitle(store.cards[0]) == "atlas-api")
+        store.togglePin("someone/atlas-api"); #expect(store.cardTitle(store.cards[0]) == "northwind/atlas-api")
+    }
+    @Test func arrowKeysWalkTheInbox() async throws {
+        let store = Store(environment: ["MERGROVE_DEMO": "1"]), ids = store.inboxGroups.flatMap(\.items).map(\.id)
+        store.readNext(1); #expect(store.selected == ids[0])
+        store.readNext(1); #expect(store.selected == ids[1])
+        store.readNext(-1); store.readNext(-1); #expect(store.selected == ids[0])
+        store.show(.inbox); store.readNext(1)
+        try await Task.sleep(for: .seconds(1.3))
+        #expect(Array(store.seen.keys) == [ids[1]])
+    }
+}
+
+struct LinkTests {
+    func route(_ link: String) -> Route? { Route(link: URL(string: link)!) }
+
+    @Test func githubLinksOpenInTheApp() {
+        #expect(route("https://github.com/a/b") == .repo("a/b"))
+        #expect(route("https://github.com/a/b/pull/12/files") == .thread("a/b", 12, .changes))
+        #expect(route("https://github.com/a/b/issues/3#issuecomment-9") == .thread("a/b", 3))
+        #expect(route("https://github.com/a/b/issues") == .repo("a/b", .issues))
+        #expect(route("https://github.com/a/b/actions/runs/77/job/5") == .run("a/b", 77))
+    }
+    @Test func fileLinksOpenInTheApp() {
+        #expect(route("https://github.com/a/b/blob/main/docs/x.md") == .file("a/b", "docs/x.md", ref: "main"))
+        let text = Markdown.link(try! AttributedString(markdown: "[a](../x%20y.md) [b](#part) [c](https://c.com)"), "a/b", "docs/deep")
+        #expect(text.runs.compactMap(\.link).map(\.absoluteString) == ["https://github.com/a/b/blob/HEAD/docs/x%20y.md", "https://c.com"])
+        #expect(Route.file("a/b", "docs/x y.md").web.absoluteString == "https://github.com/a/b/blob/HEAD/docs/x%20y.md")
+    }
+    @Test func otherLinksDoNot() {
+        for link in ["https://example.com/a/b", "http://github.com/a/b", "https://github.com/settings/tokens", "https://github.com/a",
+                     "https://github.com.evil.com/a/b"] { #expect(route(link) == nil, "\(link)") }
+    }
+    @Test func notificationsPointAtTheRightPlace() {
+        #expect(API.Thread.target("https://api.github.com/repos/a/b/pulls/12", type: "PullRequest", repo: "a/b") == .thread("a/b", 12))
+        #expect(API.Thread.target("https://api.github.com/repos/a/b/releases/5", type: "Release", repo: "a/b") == .release("a/b", 5))
+        #expect(API.Thread.target(nil, type: "CheckSuite", repo: "a/b") == .repo("a/b", .runs))
+    }
+}
+
+struct TextTests {
+    func blocks(_ text: String, breaks: Bool = false) -> [String] {
+        Markdown.blocks(Markdown.tidy(text, breaks: breaks), repo: "a/b").map {
+            switch $0.block {
+            case .text(let t): "text:\(String(t.characters))"
+            case .heading(let n, let t): "h\(n):\(String(t.characters))"
+            case .item(let d, let m, let t): "\(d)\(m):\(String(t.characters))"
+            case .code(let c, _): "code:\(c)"
+            case .diagram: "diagram"
+            case .table(let rows): "table:" + rows.map { $0.map { String($0.characters) }.joined(separator: "|") }.joined(separator: "/")
+            case .image(let url, let alt): "image:\(alt):\(url.absoluteString)"
+            case .rule: "rule"
+            }
+        }
+    }
+    @Test func markdownBlocks() {
+        #expect(blocks("# Hi\n\nSome *text*\n\n- one\n- two\n  1. deep\n\n---") == ["h1:Hi", "text:Some text", "1•:one", "1•:two", "21.:deep", "rule"])
+        #expect(blocks("- [x] done\n- [ ] not") == ["1☑:done", "1☐:not"])
+        #expect(blocks("| a | b |\n|---|---|\n| 1 | 2 |") == ["table:a|b/1|2"])
+        #expect(blocks("```swift\nlet a = [1]\n<b>x</b>\n```") == ["code:let a = [1]\n<b>x</b>"])
+    }
+    @Test func htmlInMarkdown() {
+        #expect(blocks("<h2 align=\"center\">Name</h2>\n<!-- hidden -->\n<img src=\"docs/a.png\" alt=\"Shot\">") == ["h2:Name", "image:Shot:docs/a.png"])
+        #expect(blocks("![CI](https://img.shields.io/x.svg)") == [])
+        #expect(blocks("Use `Array<Int>` and <https://a.com>") == ["text:Use Array<Int> and https://a.com"])
+    }
+    @Test func commentsKeepLineBreaks() {
+        #expect(blocks("one\ntwo", breaks: true) == ["text:one\ntwo"]); #expect(blocks("one\ntwo") == ["text:one two"])
+    }
+    @Test func issueNumbersBecomeLinks() {
+        let text = Markdown.link(AttributedString("See #12, not a#3"), "a/b")
+        #expect(text.runs.compactMap(\.link).map(\.absoluteString) == ["https://github.com/a/b/issues/12"])
+    }
+    @Test func diffs() {
+        let lines = DiffLine.parse("@@ -10,3 +10,3 @@ func go()\n same\n-old\n+new\n\\ No newline at end of file")
+        #expect(lines.map(\.kind) == [.hunk, .same, .removed, .added] && lines[0].text == "func go()")
+        #expect(lines[1].old == 10 && lines[2].old == 11 && lines[3].new == 11)
+    }
+    @Test func logs() {
+        let lines = LogText.parse("\u{FEFF}2026-12-23T10:00:00.1234567Z ##[group]Build\n2026-12-23T10:00:01.0Z \u{1B}[31mred\u{1B}[0m\n2026-12-23T10:00:02.0Z ##[endgroup]\n2026-12-23T10:00:03.0Z ##[error]Broke")
+        #expect(lines == [.init(text: "Build", isError: false, isHeading: true), .init(text: "red", isError: false, isHeading: false), .init(text: "Broke", isError: true, isHeading: false)])
+    }
+}

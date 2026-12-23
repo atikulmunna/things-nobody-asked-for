@@ -1,0 +1,177 @@
+import SwiftUI
+
+@main
+struct MergroveApp: App {
+    @State private var store = Store()
+
+    var body: some Scene {
+        Window("Mergrove", id: "main") {
+            MainView().environment(store).task(id: store.session) { await store.start() }
+                .frame(minWidth: 860, minHeight: 520)
+                .preferredColorScheme(.dark)
+                .tint(Palette.undertone)
+        }
+        .defaultSize(width: 1180, height: 720)
+        .commands {
+            CommandGroup(after: .appSettings) {
+                Button(store.account.map { "Sign Out of \($0)…" } ?? "Sign Out…") { store.asksToSignOut = true }.disabled(!store.ready || store.demo)
+            }
+            CommandGroup(before: .sidebar) {
+                ForEach(Array(Page.allCases.enumerated()), id: \.element) { i, page in
+                    Button(page.rawValue) { store.show(page) }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
+                }
+                Button("Back") { store.back() }.keyboardShortcut("[").disabled(store.path.isEmpty)
+                Button(store.editingPins ? "Stop Editing Pins" : "Edit Pins") { if store.editingPins { store.stopEditingPins() } else { store.editPins() } }
+                    .keyboardShortcut("e").disabled(store.pinned.isEmpty)
+                Button("Refresh") { store.refresh() }.keyboardShortcut("r")
+                Divider()
+            }
+            TextEditingCommands()
+        }
+    }
+}
+
+struct RouteView: View {
+    let route: Route
+    var body: some View {
+        switch route {
+        case .repo(let id, let tab): RepoPage(id: id, tab: tab)
+        case .thread(let repo, let number, let part): ThreadPage(repo: repo, number: number, part: part)
+        case .run(let repo, let id): RunPage(repo: repo, id: id)
+        case .commit(let repo, let sha): CommitPage(repo: repo, sha: sha)
+        case .release(let repo, let id): ReleasePage(repo: repo, id: id)
+        case .file(let repo, let path, let ref): FilePage(repo: repo, path: path, ref: ref)
+        }
+    }
+}
+
+struct MainView: View {
+    @Environment(Store.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var fullScreen = false
+
+    /// What "Open on GitHub" refers to: the front page, or the item in the inbox's reader.
+    private var current: Route? {
+        store.path.last ?? (store.page == .inbox ? store.inbox.first { $0.id == store.selected }?.target : nil)
+    }
+    private func title(_ page: Page) -> String {
+        let count = store.unread.count
+        return page != .inbox || count == 0 ? page.rawValue : "Inbox \(count)\(store.inboxIsFull ? "+" : "")"
+    }
+
+    var body: some View {
+        @Bindable var store = store
+        NavigationStack {
+            Group {
+                if store.ready { pages }
+                else if store.needsSignIn { WelcomePage() }
+                else if let problem = store.problem {
+                    ContentUnavailableView("Not connected", systemImage: "link", description: Text(problem.message)).textSelection(.enabled)
+                } else { ProgressView().controlSize(.small) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.black)
+            .overlayPreferenceValue(BottomBar.self, alignment: .bottom) { Notices(above: $0) }
+            .toolbar {
+                if !store.path.isEmpty {
+                    ToolbarItem(placement: .navigation) {
+                        Button("Back", systemImage: "chevron.left") { store.back() }.help("Back")
+                    }
+                }
+                if store.ready || !store.needsSignIn {
+                    ToolbarItem(placement: .principal) {
+                        Picker("Page", selection: Binding(get: { store.page }, set: { store.show($0) })) {
+                            ForEach(Page.allCases, id: \.self) { Text(title($0)).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+                if store.ready, let current {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Open on GitHub", systemImage: "arrow.up.forward") { NSWorkspace.shared.open(current.web) }.help("Open on GitHub")
+                    }
+                }
+            }
+            .toolbar(removing: .title)
+            // In full screen macOS puts the toolbar on a grey bar of its own, unless it is given a color.
+            .toolbarBackground(Palette.black, for: .windowToolbar)
+            .toolbarBackgroundVisibility(fullScreen ? .visible : .hidden, for: .windowToolbar)
+        }
+        .containerBackground(Palette.black, for: .window)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in fullScreen = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in fullScreen = false }
+        .confirmationDialog("Sign out of GitHub?", isPresented: $store.asksToSignOut, titleVisibility: .visible) {
+            Button("Sign Out") { store.signOut() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(store.access == .own ? "Mergrove forgets your login. To take away its access as well, remove Mergrove under Applications in your GitHub settings."
+                 : "Mergrove stops using the login of GitHub's command line tool. The tool itself stays signed in.")
+        }
+        // Links to things the app can show open here; the rest go to the browser.
+        .environment(\.openURL, OpenURLAction { url in
+            if let route = Route(link: url) { store.open(route); return .handled }
+            return ["https", "http", "mailto"].contains(url.scheme ?? "") ? .systemAction : .discarded
+        })
+    }
+
+    /// Pages under the front one stay alive, so going back finds them as they were.
+    private var pages: some View {
+        @Bindable var store = store
+        return ZStack {
+            Group {
+                switch store.page {
+                case .home: HomePage()
+                case .inbox: if store.path.isEmpty { InboxPage().searchable(text: $store.search, prompt: "Search inbox") } else { InboxPage() }
+                case .repos, .shared:
+                    let list = ReposPage(shared: store.page == .shared)
+                    if store.path.isEmpty { list.searchable(text: $store.search, prompt: "Find a repository") } else { list }
+                }
+            }
+            .transition(.opacity)
+            .allowsHitTesting(store.path.isEmpty).accessibilityHidden(!store.path.isEmpty)
+            .transformPreference(BottomBar.self) { if !store.path.isEmpty { $0 = 0 } }
+            ForEach(Array(store.path.enumerated()), id: \.offset) { i, route in
+                RouteView(route: route).frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.black)
+                    .allowsHitTesting(i == store.path.count - 1).accessibilityHidden(i != store.path.count - 1)
+                    .transformPreference(BottomBar.self) { if i != store.path.count - 1 { $0 = 0 } }
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 18)))
+            }
+        }
+    }
+}
+
+/// One line of glass at the bottom: news, or why the data is getting old.
+private struct Notices: View {
+    @Environment(Store.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The height of a comment box to stay clear of.
+    let above: CGFloat
+
+    var body: some View {
+        ZStack {
+            if let notice = store.notice {
+                Button { if let route = notice.route { store.open(route) }; store.notice = nil } label: {
+                    HStack(spacing: 9) {
+                        Ring(notice.passed ? .passed : .failed, size: 15)
+                        pill(notice.text)
+                    }
+                    .modifier(Glass())
+                }
+                .buttonStyle(.plain)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            } else if store.ready, let problem = store.problem {
+                pill("\(problem.message). Showing the last update.").modifier(Glass()).transition(.opacity)
+            }
+        }
+        .padding(.bottom, max(20, above + 4))
+        .animation(.smooth, value: store.notice)
+    }
+    private func pill(_ text: String) -> some View { Text(text).font(.strong13).foregroundStyle(Palette.mist) }
+
+    private struct Glass: ViewModifier {
+        func body(content: Content) -> some View {
+            content.padding(.horizontal, 18).padding(.vertical, 11).contentShape(.capsule)
+                .glassEffect(.regular.tint(Palette.phthalo.opacity(0.6)).interactive(), in: .capsule)
+        }
+    }
+}

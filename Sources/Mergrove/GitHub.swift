@@ -1,0 +1,370 @@
+import Foundation
+
+enum GitHubError: Error, Equatable {
+    case noCLI, signedOut, loginEnded, offline, sample, limited(Date), server(Int)
+    /// GitHub's own reason for turning a change down.
+    case refused(String)
+    /// The answer to a change got lost, so it may or may not have happened.
+    case unsure
+
+    var message: String {
+        switch self {
+        case .noCLI: "GitHub's command line tool isn't installed.\nInstall it with: brew install gh"
+        case .signedOut: "GitHub's command line tool isn't signed in.\nRun this in Terminal: gh auth login"
+        case .loginEnded: "Your saved login no longer works. Sign in again."
+        case .offline: "Can't reach GitHub"
+        case .sample: "This is sample data, so there is nothing to open or change"
+        case .refused(let reason): reason
+        case .unsure: "GitHub's answer didn't arrive. Check whether it worked before trying again."
+        case .server(404): "GitHub can't find this, or your login can't see it"
+        case .server(410): "GitHub has already deleted this"
+        case .limited(let until): "GitHub's hourly limit is used up until \(until.formatted(date: .omitted, time: .shortened))"
+        case .server(let code): "GitHub answered with error \(code)"
+        }
+    }
+}
+
+enum GitHubCLI {
+    /// Asks `gh` for the login it already holds. The token is kept in memory and never written anywhere.
+    static func token(_ path: String? = nil) async throws -> String {
+        try await Task.detached {
+            let places = path.map { [$0] } ?? ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]
+            guard let gh = places.first(where: FileManager.default.isExecutableFile) else { throw GitHubError.noCLI }
+            let process = Process(), out = Pipe()
+            process.executableURL = URL(filePath: gh)
+            process.arguments = ["auth", "token", "--hostname", "github.com"]
+            process.standardOutput = out
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            let token = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard process.terminationStatus == 0, !token.isEmpty else { throw GitHubError.signedOut }
+            return token
+        }.value
+    }
+}
+
+private struct Envelope<T: Decodable>: Decodable { let data: T? }
+
+/// Talks to GitHub. It reads with GET requests and GraphQL queries, and writes only what `Change` lists.
+actor GitHubClient {
+    private let logins: Logins
+    private let session: URLSession
+    /// For job logs and files, which GitHub keeps on another host. Never carries the login.
+    private let plain: URLSession
+    private var cache: [String: (etag: String, body: Data)] = [:]
+
+    init(token: String, config: URLSessionConfiguration = .ephemeral) { self.init(Logins(Login(token: token), source: .fixed), config: config) }
+    init(_ logins: Logins, config: URLSessionConfiguration = .ephemeral) {
+        self.logins = logins
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 20
+        session = URLSession(configuration: config, delegate: StayOnGitHub(), delegateQueue: nil)
+        let other = URLSessionConfiguration.ephemeral
+        other.protocolClasses = config.protocolClasses
+        plain = URLSession(configuration: other)
+    }
+
+    func get<T: Decodable & Sendable>(_ path: String) async throws -> T {
+        var request = try await self.request(path)
+        // An unchanged answer comes back as 304, which doesn't count against the hourly limit.
+        if let known = cache[path] { request.setValue(known.etag, forHTTPHeaderField: "If-None-Match") }
+        let (data, response) = try await send(request)
+        if response.statusCode == 304, let known = cache[path] { return try Self.decode(known.body) }
+        if let etag = response.value(forHTTPHeaderField: "ETag") {
+            if cache.count > 200 { cache.removeAll() }
+            cache[path] = (etag, data)
+        }
+        return try Self.decode(data)
+    }
+
+    func query<T: Decodable & Sendable>(_ text: String, _ variables: [String: any Sendable] = [:]) async throws -> T {
+        precondition(!text.contains("mutation"), "Changes go through apply")
+        var request = try await self.request("graphql")
+        request.httpMethod = "POST"
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["query": text, "variables": variables])
+        let (data, _) = try await send(request)
+        let envelope: Envelope<T> = try Self.decode(data)
+        guard let value = envelope.data else { throw GitHubError.server(200) }
+        return value
+    }
+
+    /// Sends a change once. It is never repeated by itself: a comment sent twice is two comments.
+    func apply(_ change: Change) async throws {
+        let call = change.call
+        var request = try await self.request(call.path)
+        request.httpMethod = call.method
+        if !call.body.isEmpty { request.httpBody = try JSONSerialization.data(withJSONObject: call.body) }
+        let data: Data, response: URLResponse
+        do { (data, response) = try await session.data(for: request) }
+        catch let error as URLError where [.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(error.code) { throw GitHubError.offline }
+        catch { throw GitHubError.unsure }
+        guard let code = (response as? HTTPURLResponse)?.statusCode else { throw GitHubError.unsure }
+        if (200..<300).contains(code) { return }
+        if code == 401 { throw logins.ended }
+        struct Refusal: Decodable { let message: String? }
+        let reason = (try? JSONDecoder().decode(Refusal.self, from: data))?.message
+        throw reason.map { GitHubError.refused("GitHub said no: \($0)") } ?? GitHubError.server(code)
+    }
+
+    /// A file's contents as they are.
+    func raw(_ path: String) async throws -> Data {
+        var request = try await self.request(path)
+        request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
+        let data = try await send(request).0
+        // Big files are often kept in Git LFS, and what comes back is a note saying where. Follow it.
+        guard data.count < 1000, data.starts(with: Data("version https://git-lfs".utf8)), let entry: API.Stored = try? await get(path),
+              let place = entry.downloadUrl, place.scheme == "https", place.host() == "media.githubusercontent.com",
+              let (stored, answer) = try? await plain.data(from: place), (answer as? HTTPURLResponse)?.statusCode == 200 else { return data }
+        return stored
+    }
+
+    func log(_ repo: String, job: Int) async throws -> String {
+        let place = try await place("repos/\(repo)/actions/jobs/\(job)/logs")
+        guard let (data, answer) = try? await plain.data(from: place) else { throw GitHubError.offline }
+        guard let code = (answer as? HTTPURLResponse)?.statusCode, code == 200 else { throw GitHubError.server((answer as? HTTPURLResponse)?.statusCode ?? 0) }
+        // The end of a log is where things went wrong, so that is the part to keep of a huge one.
+        return String(decoding: data.suffix(3_000_000), as: UTF8.self)
+    }
+
+    /// Where a run's file can be fetched for the next few minutes, and what it is called.
+    func artifact(_ repo: String, _ id: Int) async throws -> (link: URL, name: String?) {
+        let link = try await place("repos/\(repo)/actions/artifacts/\(id)/zip")
+        return (link, Self.fileName(link))
+    }
+    /// The name is part of the link: rscd=attachment; filename="report.zip"
+    static func fileName(_ link: URL) -> String? {
+        let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems
+        guard let name = items?.first(where: { $0.name == "rscd" })?.value?.firstMatch(of: /filename="([^"]+)"/)?.1 else { return nil }
+        return String(name.replacing("/", with: "-").drop { $0 == "." }).nonEmpty
+    }
+    func download(_ link: URL, to place: URL, moved: @escaping @Sendable (Double) -> Void) async throws {
+        let file: URL, answer: URLResponse
+        do { (file, answer) = try await plain.download(from: link, delegate: Meter(moved)) }
+        catch where Task.isCancelled { throw CancellationError() }
+        catch { throw GitHubError.offline }
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard let code = (answer as? HTTPURLResponse)?.statusCode, code == 200 else { throw GitHubError.server((answer as? HTTPURLResponse)?.statusCode ?? 0) }
+        // Marked as downloaded, as a browser does, so macOS checks a program in it before running it.
+        var marked = file, values = URLResourceValues()
+        values.quarantineProperties = [kLSQuarantineAgentNameKey as String: "Mergrove", kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
+        try? marked.setResourceValues(values)
+        // The save panel has already asked about replacing a file with this name.
+        if FileManager.default.fileExists(atPath: place.path) { try FileManager.default.removeItem(at: place) }
+        try FileManager.default.moveItem(at: file, to: place)
+    }
+
+    /// GitHub answers with a link for what it keeps on another host. Only its own storage is followed.
+    private func place(_ path: String) async throws -> URL {
+        let (_, response) = try await send(try await request(path))
+        guard let place = response.value(forHTTPHeaderField: "Location").flatMap(URL.init), place.scheme == "https", let host = place.host(),
+              host.hasSuffix(".blob.core.windows.net") || host.hasSuffix(".githubusercontent.com") else { throw GitHubError.server(response.statusCode) }
+        return place
+    }
+
+    private func request(_ path: String) async throws -> URLRequest {
+        let token = try await logins.token()
+        var request = URLRequest(url: URL(string: "https://api.github.com/\(path)")!)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        request.setValue("Mergrove", forHTTPHeaderField: "User-Agent")
+        return request
+    }
+
+    /// For reading only, so asking a second time with a new login does no harm.
+    private func send(_ request: URLRequest, again: Bool = true) async throws -> (Data, HTTPURLResponse) {
+        let data: Data, response: URLResponse
+        do { (data, response) = try await session.data(for: request) }
+        catch is CancellationError { throw CancellationError() }
+        catch let error as URLError where error.code == .cancelled { throw CancellationError() }
+        catch { throw GitHubError.offline }
+        guard let http = response as? HTTPURLResponse else { throw GitHubError.offline }
+        switch http.statusCode {
+        case 200..<300, 302, 304: return (data, http)
+        case 401:
+            guard again, let used = request.value(forHTTPHeaderField: "Authorization")?.dropFirst("Bearer ".count) else { throw logins.ended }
+            let token = try await logins.renew(String(used))
+            var request = request
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            return try await send(request, again: false)
+        case 403, 429:
+            func header(_ name: String) -> Double? { http.value(forHTTPHeaderField: name).flatMap(Double.init) }
+            if let wait = header("Retry-After") { throw GitHubError.limited(.now.addingTimeInterval(wait)) }
+            if header("X-RateLimit-Remaining") == 0, let reset = header("X-RateLimit-Reset") {
+                throw GitHubError.limited(Date(timeIntervalSince1970: reset))
+            }
+            throw GitHubError.server(http.statusCode)
+        default: throw GitHubError.server(http.statusCode)
+        }
+    }
+
+    static func decode<T: Decodable>(_ data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(T.self, from: data)
+    }
+}
+
+/// Follows redirects only within GitHub's API, so the login never travels to another host.
+private final class StayOnGitHub: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        request.url?.scheme == "https" && request.url?.host() == "api.github.com" ? request : nil
+    }
+}
+
+/// Says how much of a download has arrived.
+private final class Meter: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let moved: @Sendable (Double) -> Void
+    private var watch: NSKeyValueObservation?
+    init(_ moved: @escaping @Sendable (Double) -> Void) { self.moved = moved }
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        watch = task.progress.observe(\.fractionCompleted) { [moved] progress, _ in moved(progress.fractionCompleted) }
+    }
+}
+
+// MARK: - What GitHub sends back
+
+enum API {
+    struct Stored: Decodable, Sendable { let downloadUrl: URL? }
+    struct Runs: Decodable, Sendable { let workflowRuns: [WorkflowRun] }
+    struct WorkflowRun: Decodable, Sendable {
+        let id: Int, workflowId: Int, runNumber: Int
+        let name: String?, headBranch: String?, conclusion: String?
+        let displayTitle: String?
+        let status: String
+        let runStartedAt: Date?, createdAt: Date, updatedAt: Date
+
+        var phase: Phase { Phase(status: status, conclusion: conclusion) }
+        var started: Date { runStartedAt ?? createdAt }
+        var length: TimeInterval { updatedAt.timeIntervalSince(started) }
+
+        func model(jobs: [Job] = [], artifacts: [Artifact] = [], typical: TimeInterval? = nil) -> Run {
+            Run(id: id, workflow: name ?? "Workflow", number: runNumber, branch: headBranch ?? "", phase: phase, started: started,
+                finished: phase.isActive ? nil : updatedAt, title: displayTitle, jobs: jobs, artifacts: artifacts, typical: typical)
+        }
+    }
+    struct Artifacts: Decodable, Sendable {
+        struct File: Decodable, Sendable { let id: Int, name: String, sizeInBytes: Int, expired: Bool, createdAt: Date? }
+        let artifacts: [File]
+        /// Running a job again makes its files again. The newest of each name counts.
+        var models: [Artifact] {
+            Dictionary(grouping: artifacts, by: \.name).values.compactMap { $0.max { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) } }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                .map { Artifact(id: $0.id, name: $0.name, size: $0.sizeInBytes, expired: $0.expired) }
+        }
+    }
+    struct Jobs: Decodable, Sendable { let jobs: [WorkflowJob] }
+    struct WorkflowJob: Decodable, Sendable {
+        struct Step: Decodable, Sendable {
+            let name: String, status: String, conclusion: String?, number: Int
+            let startedAt: Date?, completedAt: Date?
+        }
+        let id: Int, name: String, status: String, conclusion: String?
+        let startedAt: Date?, completedAt: Date?, steps: [Step]?
+
+        var model: Job {
+            Job(id: id, name: name, phase: Phase(status: status, conclusion: conclusion),
+                steps: (steps ?? []).map {
+                    Mergrove.Step(id: $0.number, name: $0.name, phase: Phase(status: $0.status, conclusion: $0.conclusion),
+                                  started: $0.startedAt, finished: $0.completedAt)
+                },
+                started: startedAt, finished: completedAt)
+        }
+    }
+    struct Thread: Decodable, Sendable {
+        struct Subject: Decodable, Sendable { let title: String, url: String?, type: String }
+        struct Repository: Decodable, Sendable { let fullName: String }
+        let id: String, reason: String, updatedAt: Date, subject: Subject, repository: Repository
+
+        var model: InboxItem {
+            InboxItem(id: id, isPullRequest: subject.type == "PullRequest", title: subject.title, repo: repository.fullName,
+                      reason: Self.words[reason] ?? "You follow this", date: updatedAt,
+                      target: Self.target(subject.url, type: subject.type, repo: repository.fullName))
+        }
+
+        static let words = [
+            "review_requested": "Your review was requested", "mention": "You were mentioned", "assign": "Assigned to you",
+            "author": "New activity on yours", "comment": "New reply", "state_change": "You closed or merged this",
+            "ci_activity": "Workflow finished", "team_mention": "Your team was mentioned", "security_alert": "Security alert",
+        ]
+
+        /// Notifications point at API addresses that end in a number; this finds the matching place in the app.
+        static func target(_ api: String?, type: String, repo: String) -> Route {
+            let number = api.flatMap { $0.split(separator: "/").last }.flatMap { Int($0) }
+            return switch (type, number) {
+            case ("PullRequest", let number?), ("Issue", let number?): .thread(repo, number)
+            case ("Release", let number?): .release(repo, number)
+            case ("CheckSuite", _), ("WorkflowRun", _): .repo(repo, .runs)
+            default: .repo(repo)
+            }
+        }
+    }
+    struct Node: Decodable, Sendable {
+        struct Owner: Decodable, Sendable { let avatarUrl: URL? }
+        let owner: Owner?, viewerPermission: String?
+        static func canWrite(_ permission: String?) -> Bool { ["ADMIN", "MAINTAIN", "WRITE"].contains(permission) }
+        struct Count: Decodable, Sendable { let totalCount: Int }
+        struct Language: Decodable, Sendable { let name: String }
+        struct Branch: Decodable, Sendable {
+            struct Commit: Decodable, Sendable { let messageHeadline: String? }
+            let name: String?, target: Commit?
+        }
+        let nameWithOwner: String, description: String?, isPrivate: Bool, pushedAt: Date?, parent: Parent?
+        struct Parent: Decodable, Sendable { let nameWithOwner: String }
+        let primaryLanguage: Language?, pullRequests: Count?, issues: Count?, defaultBranchRef: Branch?
+    }
+    struct Viewer: Decodable, Sendable {
+        struct Pins: Decodable, Sendable {
+            struct Name: Decodable, Sendable { let nameWithOwner: String? }
+            let nodes: [Name]
+        }
+        struct PageInfo: Decodable, Sendable { let hasNextPage: Bool, endCursor: String? }
+        struct Repositories: Decodable, Sendable { let nodes: [Node], pageInfo: PageInfo }
+        struct Body: Decodable, Sendable { let login: String, pinnedItems: Pins, repositories: Repositories }
+        let viewer: Body
+    }
+
+    static let basics = "nameWithOwner description isPrivate pushedAt parent{nameWithOwner} primaryLanguage{name} defaultBranchRef{name} owner{avatarUrl(size:64)} viewerPermission"
+    /// Kept light on purpose: adding issue counts for 100 repositories makes GitHub time out.
+    static let viewer = """
+        query($a:[RepositoryAffiliation!],$c:String){viewer{login pinnedItems(first:6,types:REPOSITORY){nodes{... on Repository{nameWithOwner}}}
+        repositories(first:100,after:$c,ownerAffiliations:$a,affiliations:$a,orderBy:{field:PUSHED_AT,direction:DESC})
+        {nodes{\(basics)} pageInfo{hasNextPage endCursor}}}}
+        """
+
+    static func details(_ ids: [String]) -> (String, [String: any Sendable]) {
+        var variables: [String: any Sendable] = [:], names: [String] = [], fields: [String] = []
+        for (i, id) in ids.enumerated() {
+            let parts = id.split(separator: "/", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            variables["o\(i)"] = parts[0]; variables["n\(i)"] = parts[1]
+            names.append("$o\(i):String!,$n\(i):String!")
+            fields.append("r\(i):repository(owner:$o\(i),name:$n\(i)){...F}")
+        }
+        return ("""
+            query(\(names.joined(separator: ","))){\(fields.joined(separator: " "))}
+            fragment F on Repository{\(basics) pullRequests(states:OPEN){totalCount} issues(states:OPEN){totalCount}
+            defaultBranchRef{target{... on Commit{messageHeadline}}}}
+            """, variables)
+    }
+
+    /// The run a card should show: one in progress, else a workflow whose latest run on the default branch
+    /// failed (a later scheduled job passing shouldn't hide that), else the newest. `runs` is newest first.
+    static func pick(_ runs: [WorkflowRun], defaultBranch: String?, now: Date = .now) -> WorkflowRun? {
+        if let running = runs.first(where: { $0.phase == .running }) ?? runs.first(where: { $0.phase == .waiting }) { return running }
+        var seen = Set<Int>()
+        for run in runs where run.headBranch == defaultBranch && seen.insert(run.workflowId).inserted {
+            if run.phase == .failed, now.timeIntervalSince(run.updatedAt) < 30 * 86400 { return run }
+        }
+        return runs.first
+    }
+
+    static func median(_ values: [TimeInterval]) -> TimeInterval? {
+        let sorted = values.filter { $0 > 0 }.sorted()
+        return sorted.isEmpty ? nil : sorted[sorted.count / 2]
+    }
+}

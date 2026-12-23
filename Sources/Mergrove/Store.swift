@@ -1,0 +1,662 @@
+import SwiftUI
+
+enum Page: String, CaseIterable { case home = "Home", inbox = "Inbox", repos = "Repositories", shared = "Shared" }
+
+/// A line of news at the bottom of the window. Clicking it opens what it is about.
+struct Notice: Equatable {
+    let text: String, passed: Bool, route: Route?
+    let at = Date.now
+}
+
+@MainActor @Observable
+final class Store {
+    private(set) var repos: [String: Repo] = [:]
+    /// Your repositories, then other people's that you can work on, each most recently pushed first.
+    private(set) var order: [String] = []
+    private(set) var sharedOrder: [String] = []
+    private(set) var pinned: [String] = []
+    private(set) var colors: [String: PinColor] = [:]
+    /// While pins are being edited, the cards on Home can be colored and unpinned, and a click chooses one.
+    private(set) var editingPins = false
+    private(set) var chosenPin: String?
+    let downloads = Downloads()
+    private(set) var inbox: [InboxItem] = []
+    private(set) var waiting: [ThreadSummary] = []
+    private(set) var mine: [ThreadSummary] = []
+    private(set) var ready = false
+    private(set) var problem: GitHubError?
+    var page = Page.home
+    /// What is open on top of the page, the last one in front.
+    private(set) var path: [Route] = []
+    var search = ""
+    var selected: String?
+    /// Read just now, with the date they had. They stay in the list, dimmed, until you leave the inbox.
+    private(set) var seen: [String: Date] = [:]
+    /// GitHub had more unread than fit in one answer.
+    private(set) var inboxIsFull = false
+    private var inboxDate = Date.now
+    /// Whether the lists on Home and in the inbox have come in, so an empty one means there is nothing.
+    private(set) var listsLoaded = false
+    private var refreshInbox = false
+    var notice: Notice?
+    /// Comments being written, by "owner/name#12".
+    var drafts: [String: String] = [:]
+    /// Goes up after every change, so what is on screen asks GitHub again.
+    private(set) var edits = 0
+    /// Answers already shown once, so going back to something is instant while it refreshes.
+    @ObservationIgnored var kept: [String: any Sendable] = [:]
+
+    let demo: Bool
+    /// Pins given for a test launch are not saved.
+    private let testPins: [String]?
+    private var client: GitHubClient?
+    private let defaults: UserDefaults
+    private let network: URLSessionConfiguration
+    private let keychain: Keychain
+    private let toolPath: String?
+    private let gitHub: GitHubSignIn?
+    /// Whose repositories these are.
+    private(set) var account: String?
+    /// Goes up when you sign in or out, which starts everything over.
+    private(set) var session = 0
+    private(set) var needsSignIn = false
+    var asksToSignOut = false
+    private(set) var signingIn: SigningIn?
+    @ObservationIgnored private var signInWork: Task<Void, Never>?
+    /// Just handed out by GitHub, so there is no need to ask the Keychain.
+    @ObservationIgnored private var newLogin: Login?
+    private var demoRuns: [String: DemoRun] = [:]
+    private var nextCheck: [String: Date] = [:]
+    private var typical: [Int: TimeInterval] = [:]
+    private var refreshDetails = false
+    private var refreshList = false
+    private var pausedUntil = Date.distantPast
+
+    init(environment env: [String: String] = ProcessInfo.processInfo.environment, client: GitHubClient? = nil, defaults: UserDefaults = .standard,
+         network: URLSessionConfiguration = .ephemeral, keychain: Keychain = Keychain()) {
+        self.client = client
+        self.defaults = defaults
+        self.network = network
+        self.keychain = keychain
+        // MERGROVE_GH=/usr/bin/false acts as if the tool were signed out.
+        toolPath = env["MERGROVE_GH"]
+        let app = env["MERGROVE_CLIENT"] ?? Bundle.main.object(forInfoDictionaryKey: "GitHubClientID") as? String
+        gitHub = app?.nonEmpty.map { GitHubSignIn(app: $0, network: network) }
+        access = defaults.string(forKey: "signIn").flatMap(Access.init)
+        ready = client != nil
+        demo = env["MERGROVE_DEMO"] == "1"
+        editingPins = env["MERGROVE_EDIT"] == "1"
+        if !demo { colors = (defaults.dictionary(forKey: "pinColors") as? [String: String] ?? [:]).compactMapValues(PinColor.init) }
+        testPins = env["MERGROVE_PINS"]?.split(separator: ",").map(String.init)
+        page = env["MERGROVE_PAGE"].flatMap { name in Page.allCases.first { "\($0)" == name } } ?? .home
+        if let link = env["MERGROVE_OPEN"].flatMap(URL.init), let route = Route(link: link) { path = [route] }
+        guard demo else { return }
+        for repo in DemoFeed.repos(.now) {
+            repos[repo.id] = repo
+            if repo.owner == "sample-user" { order.append(repo.id) } else { sharedOrder.append(repo.id) }
+        }
+        pinned = DemoFeed.repos(.now).prefix(6).map(\.id)
+        colors = ["northwind/atlas-api": .sky, "northwind/storefront": .ochre, "northwind/ledger": .rose, "sample-user/tidepool": .moss]
+        fillColors()
+        demoRuns = DemoFeed.runs(.now)
+        inbox = DemoFeed.inbox(.now)
+        listsLoaded = true
+        stepDemo()
+        ready = true
+    }
+
+    var unread: [InboxItem] { inbox.filter { seen[$0.id] == nil } }
+    var cards: [Repo] { pinned.map { repos[$0] ?? Repo(id: $0) } }
+    var list: [Repo] { found(in: order) }
+    /// Other people's repositories, grouped by who owns them.
+    var sharedGroups: [(owner: String, repos: [Repo])] {
+        let all = found(in: sharedOrder)
+        var owners: [String] = []
+        for repo in all where !owners.contains(repo.owner) { owners.append(repo.owner) }
+        return owners.map { owner in (owner, all.filter { $0.owner == owner }) }
+    }
+    private func found(in ids: [String]) -> [Repo] {
+        ids.compactMap { repos[$0] }.filter {
+            search.isEmpty || $0.id.localizedCaseInsensitiveContains(search) || ($0.about ?? "").localizedCaseInsensitiveContains(search)
+        }
+    }
+    /// The name alone, unless two pins share it and the owner is what tells them apart.
+    func cardTitle(_ repo: Repo) -> String {
+        pinned.filter { $0.repoName == repo.name }.count > 1 ? repo.id : repo.name
+    }
+    /// Notifications grouped by repository, the most recently active first.
+    var inboxGroups: [(repo: String, items: [InboxItem])] {
+        let found = inbox.filter { search.isEmpty || "\($0.title) \($0.repo)".localizedCaseInsensitiveContains(search) }
+        return Dictionary(grouping: found, by: \.repo).map { ($0.key, $0.value.sorted { $0.date > $1.date }) }
+            .sorted { $0.items[0].date > $1.items[0].date }
+    }
+    func isPinned(_ id: String) -> Bool { pinned.contains(id) }
+
+    // MARK: Moving around
+
+    func open(_ route: Route) { if path.last != route { withAnimation(.smooth(duration: 0.28)) { path.append(route); editingPins = false } } }
+    func back() { if !path.isEmpty { withAnimation(.smooth(duration: 0.24)) { _ = path.removeLast() } } }
+    func show(_ page: Page) {
+        withAnimation(.smooth(duration: 0.24)) {
+            if self.page == .inbox, page != .inbox { inbox.removeAll { seen[$0.id] != nil } }
+            path = []
+            self.page = page
+            editingPins = false
+        }
+        search = ""
+    }
+    /// Shows an item in the inbox's reader.
+    func read(_ item: InboxItem) {
+        withAnimation(.snappy(duration: 0.24)) { selected = item.id }
+        // Passing over something with the arrow keys isn't reading it.
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            if selected == item.id, page == .inbox { markRead([item]) }
+        }
+    }
+    func markRead(_ items: [InboxItem]) {
+        let fresh = items.filter { seen[$0.id] == nil }
+        for item in fresh { seen[item.id] = item.date }
+        guard !demo, let client else { return }
+        Task {
+            for item in fresh {
+                do { try await client.apply(.markRead(item.id)) }
+                catch { seen[item.id] = nil; say((error as? GitHubError)?.message ?? "That couldn't be marked as read", passed: false) }
+            }
+        }
+    }
+    func markAllRead() async {
+        if let problem = await apply(.markAllRead(inboxDate)) { say(problem, passed: false); return }
+        for item in inbox { seen[item.id] = item.date }
+        inboxIsFull = false
+    }
+    func readNext(_ step: Int) {
+        let items = inboxGroups.flatMap(\.items)
+        guard !items.isEmpty else { return }
+        let now = items.firstIndex { $0.id == selected }
+        read(items[min(max((now ?? (step > 0 ? -1 : items.count)) + step, 0), items.count - 1)])
+    }
+
+    // MARK: Changes
+
+    func say(_ text: String, passed: Bool = true, route: Route? = nil) { notice = Notice(text: text, passed: passed, route: route) }
+
+    /// Sends one change and refreshes what it touched. Returns what went wrong, if anything did.
+    func apply(_ change: Change) async -> String? {
+        do { try await github().apply(change) }
+        catch { return (error as? GitHubError)?.message ?? "That didn't work" }
+        // The lists on Home come from GitHub's search, which takes a while to notice.
+        switch change {
+        case .merge(let repo, let number, _, _), .setOpen(let repo, let number, _, false):
+            mine.removeAll { $0.repo == repo && $0.number == number }
+            waiting.removeAll { $0.repo == repo && $0.number == number }
+        default: break
+        }
+        edits += 1
+        refreshDetails = true
+        refreshInbox = true
+        return nil
+    }
+    func rerun(_ repo: String, _ run: Int) async -> String? {
+        if let problem = await apply(.rerunFailed(repo, run)) { return problem }
+        say("Running the failed jobs again", route: .run(repo, run))
+        // It takes GitHub a moment to show the run as started.
+        Task {
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .seconds(2.5))
+                nextCheck[repo] = nil
+                edits += 1
+            }
+        }
+        return nil
+    }
+
+    // MARK: Signing in
+
+    /// How Mergrove gets its login. As long as you haven't chosen, it tries GitHub's command line tool.
+    enum Access: String { case tool, own, none }
+    enum SigningIn: Equatable { case asking, waiting(GitHubSignIn.Code), failed(String) }
+    private(set) var access: Access? { didSet { defaults.set(access?.rawValue, forKey: "signIn") } }
+    var canSignIn: Bool { gitHub != nil }
+
+    func signIn() {
+        guard let gitHub else { return }
+        signInWork?.cancel()
+        signingIn = .asking
+        signInWork = Task {
+            do {
+                let code = try await gitHub.code()
+                try Task.checkCancellation()
+                signingIn = .waiting(code)
+                let login = try await gitHub.approval(of: code)
+                try Task.checkCancellation()
+                let saved = await Task.detached { [keychain] in keychain.save(login) }.value
+                newLogin = login
+                start(over: .own)
+                if !saved { say("Your login couldn't be saved, so you'll be asked again next time", passed: false) }
+                NSApplication.shared.activate()
+            } catch {
+                guard !Task.isCancelled else { return }
+                signingIn = .failed((error as? GitHubError)?.message ?? "GitHub's answer couldn't be read")
+            }
+        }
+    }
+    func cancelSignIn() { signInWork?.cancel(); signingIn = nil }
+    func useTool() { cancelSignIn(); start(over: .tool) }
+
+    func signOut() {
+        Task.detached { [keychain] in keychain.delete() }
+        forget()
+        start(over: Access.none)
+    }
+    private func start(over choice: Access) {
+        access = choice
+        client = nil
+        ready = false
+        problem = nil
+        signingIn = nil
+        pausedUntil = .distantPast
+        needsSignIn = choice == .none
+        session += 1
+    }
+
+    private func connect() async {
+        var made: GitHubClient?
+        while !Task.isCancelled, !ready, access != Access.none {
+            await attempt {
+                let client: GitHubClient
+                if let made { client = made } else { client = GitHubClient(try await self.logins(), config: self.network) }
+                made = client
+                try await self.loadList(client)
+                self.client = client
+                self.needsSignIn = false
+                // Not animated: together with the toolbar changing, the window sometimes kept showing the spinner.
+                self.ready = true
+            }
+            guard !Task.isCancelled, !ready else { return }
+            needsSignIn = problem == .noCLI || problem == .signedOut || problem == .loginEnded
+            // Asking the Keychain again and again could mean a password window every few seconds.
+            if problem == .loginEnded { return }
+            if problem == .signedOut { made = nil }
+            try? await Task.sleep(for: .seconds(5))
+        }
+        if !Task.isCancelled, access == Access.none { needsSignIn = true }
+    }
+    private func logins() async throws -> Logins {
+        guard access == .own else { return Logins(Login(token: try await GitHubCLI.token(toolPath)), source: .tool(path: toolPath)) }
+        guard let gitHub else { throw GitHubError.loginEnded }
+        var login = newLogin
+        newLogin = nil
+        if login == nil { login = await Task.detached { [keychain] in keychain.load() }.value }
+        guard let login else { throw GitHubError.loginEnded }
+        return Logins(login, source: .own(gitHub) { [keychain] in keychain.save($0) })
+    }
+
+    /// Pins and unsent comments belong to one person. Someone else starts with their own.
+    private func know(_ login: String) {
+        account = login
+        guard !demo, testPins == nil else { return }
+        if let last = defaults.string(forKey: "account"), last != login {
+            forget()
+            account = login
+            // Put aside, not thrown away: they are back when the first person signs in again.
+            for key in ["pins", "pinColors"] {
+                defaults.set(defaults.object(forKey: key), forKey: "\(key) of \(last)")
+                defaults.set(defaults.object(forKey: "\(key) of \(login)"), forKey: key)
+            }
+            colors = (defaults.dictionary(forKey: "pinColors") as? [String: String] ?? [:]).compactMapValues(PinColor.init)
+        }
+        defaults.set(login, forKey: "account")
+    }
+    private func forget() {
+        repos = [:]; order = []; sharedOrder = []; pinned = []; inbox = []; waiting = []; mine = []; seen = [:]; kept = [:]; drafts = [:]
+        path = []; page = .home; search = ""; selected = nil; notice = nil; editingPins = false; chosenPin = nil; downloads.stopAll()
+        listsLoaded = false; account = nil; nextCheck = [:]; typical = [:]
+    }
+
+    // MARK: Pins
+
+    /// The place of the card whose colors are showing, while pins are being edited.
+    var chosenPlace: Int? { editingPins ? pinned.firstIndex { $0 == chosenPin } ?? pinned.indices.first : nil }
+    func editPins(_ id: String? = nil) {
+        if page != .home || !path.isEmpty { show(.home) }
+        withAnimation(.smooth(duration: 0.28)) {
+            chosenPin = id ?? pinned.first { $0 == chosenPin } ?? pinned.first
+            editingPins = !pinned.isEmpty
+        }
+    }
+    func stopEditingPins() { withAnimation(.smooth(duration: 0.28)) { editingPins = false } }
+    func choosePin(_ id: String) { withAnimation(.smooth(duration: 0.28)) { chosenPin = id } }
+
+    func togglePin(_ id: String) {
+        if let i = pinned.firstIndex(of: id) { pinned.remove(at: i) } else { pinned.append(id) }
+        if pinned.isEmpty { editingPins = false }
+        pinsChanged()
+    }
+    func movePin(_ id: String, to place: Int) {
+        guard let from = pinned.firstIndex(of: id), pinned.indices.contains(place), from != place else { return }
+        pinned.insert(pinned.remove(at: from), at: place)
+        pinsChanged()
+    }
+    func setColor(_ color: PinColor, for id: String) {
+        colors[id] = color
+        saveColors()
+    }
+    private func saveColors() {
+        if !demo, testPins == nil { defaults.set(colors.mapValues(\.rawValue), forKey: "pinColors") }
+    }
+    /// The color of a repository that is pinned; unpinning hides it, and pinning again brings it back.
+    func badge(_ id: String) -> PinColor? { isPinned(id) ? colors[id] : nil }
+    /// Your repository that someone else forked. GitHub lets you into forks of private ones, so they are among the shared.
+    func original(of repo: Repo) -> String? { repo.parent.flatMap { order.contains($0) && !order.contains(repo.id) ? $0 : nil } }
+    func kind(_ id: String) -> Bullet.Kind {
+        order.contains(id) ? .yours : repos[id].flatMap(original) != nil ? .copy : .theirs
+    }
+    /// Gives pins without a color the one used least so far.
+    private func fillColors() {
+        for id in pinned where colors[id] == nil {
+            let used = pinned.compactMap { colors[$0] }
+            colors[id] = PinColor.allCases.min { a, b in used.count { $0 == a } < used.count { $0 == b } }
+        }
+    }
+    private func pinsChanged() {
+        fillColors()
+        saveColors()
+        refreshDetails = true
+        if !demo, testPins == nil { defaults.set(pinned, forKey: "pins") }
+    }
+
+    // MARK: One-off questions, asked by the page that shows the answer
+
+    private func github() throws -> GitHubClient {
+        guard let client else { throw demo ? GitHubError.sample : GitHubError.offline }
+        return client
+    }
+    private func parts(_ repo: String) -> [String: any Sendable] {
+        let parts = repo.split(separator: "/", maxSplits: 1).map(String.init)
+        return ["o": parts.first ?? "", "n": parts.last ?? ""]
+    }
+    func thread(_ repo: String, _ number: Int) async throws -> ThreadDetail {
+        let answer: API.ThreadAnswer = try await github().query(API.thread, parts(repo).merging(["k": number]) { $1 })
+        guard let thread = answer.repository?.model(repo: repo) else { throw GitHubError.server(404) }
+        return thread
+    }
+    func files(_ repo: String, _ number: Int) async throws -> [FileChange] {
+        let files: [API.File] = try await github().get("repos/\(repo)/pulls/\(number)/files?per_page=100")
+        return files.map(\.model)
+    }
+    func commit(_ repo: String, _ sha: String) async throws -> API.FullCommit { try await github().get("repos/\(repo)/commits/\(Self.escape(sha))") }
+    func pulls(_ repo: String, open: Bool) async throws -> [ThreadSummary] {
+        let answer: API.Pulls = try await github().query(API.pulls, parts(repo).merging(["s": open ? ["OPEN"] : ["MERGED", "CLOSED"]]) { $1 })
+        return answer.repository?.pullRequests.nodes.map(\.model) ?? []
+    }
+    func issues(_ repo: String, open: Bool) async throws -> [ThreadSummary] {
+        let answer: API.Issues = try await github().query(API.issues, parts(repo).merging(["s": [open ? "OPEN" : "CLOSED"]]) { $1 })
+        return answer.repository?.issues.nodes.map(\.model) ?? []
+    }
+    func runs(_ repo: String) async throws -> [Run] {
+        let answer: API.Runs = try await github().get("repos/\(repo)/actions/runs?per_page=40")
+        return answer.workflowRuns.map { $0.model() }
+    }
+    func run(_ repo: String, _ id: Int) async throws -> Run {
+        let client = try github()
+        async let run: API.WorkflowRun = client.get("repos/\(repo)/actions/runs/\(id)")
+        async let jobs: API.Jobs = client.get("repos/\(repo)/actions/runs/\(id)/jobs?per_page=100")
+        async let files: API.Artifacts = client.get("repos/\(repo)/actions/runs/\(id)/artifacts?per_page=100")
+        let found = try await run
+        // A run is worth showing without its files.
+        return found.model(jobs: try await jobs.jobs.map(\.model), artifacts: (try? await files.models) ?? [], typical: found.phase.isActive ? await usualLength(repo, found.workflowId, client) : nil)
+    }
+    func download(_ file: Artifact, from repo: String) {
+        do { downloads.start(file, from: repo, try github()) }
+        catch { say((error as? GitHubError)?.message ?? "That didn't work", passed: false) }
+    }
+    func log(_ repo: String, job: Int) async throws -> [LogText.Line] {
+        let raw = try await github().log(repo, job: job)
+        return await Task.detached { LogText.parse(raw) }.value
+    }
+    func readme(_ repo: String) async throws -> String { String(decoding: try await github().raw("repos/\(repo)/readme"), as: UTF8.self) }
+    func folder(_ repo: String, _ path: String, ref: String = "HEAD") async throws -> [API.Entry] {
+        let entries: [API.Entry] = try await github().get(Self.contents(repo, path, ref))
+        return entries.sorted { ($0.isFolder ? 0 : 1, $0.name.lowercased()) < ($1.isFolder ? 0 : 1, $1.name.lowercased()) }
+    }
+    func file(_ repo: String, _ path: String, ref: String = "HEAD") async throws -> Data { try await github().raw(Self.contents(repo, path, ref)) }
+    func code(_ repo: String, _ path: String, ref: String) async throws -> CodeFile {
+        let data = try await file(repo, path, ref: ref)
+        return await Task.detached { CodeFile(data, path: path) }.value
+    }
+    private static func contents(_ repo: String, _ path: String, _ ref: String) -> String {
+        "repos/\(repo)/contents/\(escape(path))" + (ref == "HEAD" ? "" : "?ref=\(escape(ref))")
+    }
+    func repoFile(_ repo: String, _ path: String) async -> Data? {
+        try? await file(repo, path.split(separator: "/").filter { $0 != "." }.joined(separator: "/"))
+    }
+    func release(_ repo: String, _ id: Int) async throws -> API.Release { try await github().get("repos/\(repo)/releases/\(id)") }
+    nonisolated static func escape(_ path: String) -> String {
+        path.split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? "" }.joined(separator: "/")
+    }
+
+    // MARK: Keeping up to date
+
+    func refresh() {
+        nextCheck = [:]
+        refreshDetails = true
+        refreshList = true
+        pausedUntil = .distantPast
+    }
+
+    func start() async {
+        if demo {
+            while !Task.isCancelled { stepDemo(); clearNotice(); try? await Task.sleep(for: .seconds(1)) }
+            return
+        }
+        if !ready { await connect() }
+        guard ready, !Task.isCancelled else { return }
+        async let runs: Void = watchRuns()
+        async let details: Void = watchDetails()
+        async let inbox: Void = watchInbox()
+        _ = await (runs, details, inbox)
+    }
+
+    /// Runs one piece of work, keeping what is already on screen if GitHub can't answer.
+    private func attempt(_ work: () async throws -> Void) async {
+        guard Date.now >= pausedUntil else { return }
+        do { try await work(); problem = nil }
+        catch _ where Task.isCancelled {}
+        catch let error as GitHubError {
+            problem = error
+            if error == .loginEnded, ready { client = nil; ready = false; needsSignIn = true; session += 1 }
+            if case .limited(let until) = error { pausedUntil = until }
+        }
+        catch is CancellationError {}
+        catch { problem = .server(200) }
+    }
+
+    private var visible: Bool { NSApplication.shared.occlusionState.contains(.visible) }
+
+    private func watchRuns() async {
+        while !Task.isCancelled {
+            let due = pinned.filter { (nextCheck[$0] ?? .distantPast) <= .now }
+            await withTaskGroup(of: Void.self) { group in
+                for id in due { group.addTask { await self.attempt { try await self.checkRuns(id) } } }
+            }
+            // A failed check waits as long as a quiet one instead of retrying every second.
+            for id in due where (nextCheck[id] ?? .distantPast) <= .now { nextCheck[id] = .now + 20 }
+            clearNotice()
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    private func watchDetails() async {
+        var lastDetails = Date.distantPast, lastList = Date.now
+        while !Task.isCancelled {
+            if refreshDetails || Date.now.timeIntervalSince(lastDetails) > (visible ? 60 : 300) {
+                refreshDetails = false
+                lastDetails = .now
+                await attempt { try await self.loadDetails() }
+            }
+            if refreshList || Date.now.timeIntervalSince(lastList) > 600, let client {
+                refreshList = false
+                lastList = .now
+                await attempt { try await self.loadList(client) }
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    private func watchInbox() async {
+        var last = Date.distantPast
+        while !Task.isCancelled {
+            guard refreshInbox || Date.now.timeIntervalSince(last) > (visible ? 60 : 300) else { try? await Task.sleep(for: .seconds(1)); continue }
+            refreshInbox = false
+            last = .now
+            await attempt {
+                guard let client = self.client else { return }
+                let asked = Date.now
+                async let threads: [API.Thread] = client.get("notifications?per_page=50")
+                async let home: API.Home = client.query(API.home)
+                let (items, lists) = try await (threads.map(\.model), home)
+                guard self.client === client else { return }
+                withAnimation(.smooth) {
+                    self.inboxDate = asked
+                    self.listsLoaded = true
+                    self.inboxIsFull = items.count == 50
+                    self.take(items)
+                    self.mine = lists.mine.nodes.map(\.model)
+                    self.waiting = (lists.review.nodes + lists.assigned.nodes).map(\.model).sorted { $0.updated > $1.updated }
+                }
+            }
+        }
+    }
+    /// Takes a fresh list of unread items, keeping the ones you just read in place while you're in the inbox.
+    func take(_ items: [InboxItem]) {
+        // Something you read that has a newer date has news.
+        for item in items { if let read = seen[item.id], item.date > read { seen[item.id] = nil } }
+        let ids = Set(items.map(\.id))
+        let reading = page == .inbox ? inbox.filter { seen[$0.id] != nil && !ids.contains($0.id) } : []
+        inbox = items.filter { page == .inbox || seen[$0.id] == nil } + reading
+    }
+
+    private func loadList(_ client: GitHubClient) async throws {
+        async let own = everything(["OWNER"], client)
+        async let others = everything(["COLLABORATOR", "ORGANIZATION_MEMBER"], client)
+        let began = session
+        let (mine, shared) = try await (own, others)
+        guard session == began else { throw CancellationError() }
+        know(mine.login)
+        for node in mine.nodes + shared.nodes { merge(node) }
+        order = mine.nodes.map(\.nameWithOwner)
+        sharedOrder = shared.nodes.map(\.nameWithOwner)
+        guard !ready else { return }
+        let profile = mine.pins
+        pinned = testPins ?? defaults.stringArray(forKey: "pins") ?? (profile.isEmpty ? Array(order.prefix(6)) : profile)
+        fillColors()
+    }
+
+    /// All pages of a repository list, up to a thousand.
+    private func everything(_ kinds: [String], _ client: GitHubClient) async throws -> (nodes: [API.Node], pins: [String], login: String) {
+        var nodes: [API.Node] = [], pins: [String] = [], login = "", cursor: String?
+        for _ in 0..<10 {
+            var variables: [String: any Sendable] = ["a": kinds]
+            if let cursor { variables["c"] = cursor }
+            let answer: API.Viewer = try await client.query(API.viewer, variables)
+            nodes += answer.viewer.repositories.nodes
+            login = answer.viewer.login
+            pins = answer.viewer.pinnedItems.nodes.compactMap(\.nameWithOwner)
+            let page = answer.viewer.repositories.pageInfo
+            guard page.hasNextPage, let next = page.endCursor else { break }
+            cursor = next
+        }
+        return (nodes, pins, login)
+    }
+
+    private func loadDetails() async throws {
+        // Open pages show counts and need to know what you may do there, pinned or not.
+        let open = path.map(\.repo)
+        let ids = Array(Set(pinned + open)).sorted()
+        guard let client, !ids.isEmpty else { return }
+        let (text, variables) = API.details(ids)
+        let answer: [String: API.Node?] = try await client.query(text, variables)
+        guard self.client === client else { return }
+        for case let node? in answer.values { merge(node) }
+    }
+    func loadCounts() { refreshDetails = true }
+
+    private func merge(_ node: API.Node) {
+        var repo = repos[node.nameWithOwner] ?? Repo(id: node.nameWithOwner)
+        repo.about = node.description
+        repo.language = node.primaryLanguage?.name
+        repo.isPrivate = node.isPrivate
+        repo.canWrite = API.Node.canWrite(node.viewerPermission)
+        if let picture = node.owner?.avatarUrl { repo.ownerPicture = picture }
+        repo.pushed = node.pushedAt
+        repo.parent = node.parent?.nameWithOwner
+        if let branch = node.defaultBranchRef {
+            repo.defaultBranch = branch.name
+            if let commit = branch.target?.messageHeadline, !commit.isEmpty { repo.commit = commit }
+        }
+        if let count = node.pullRequests { repo.pullRequests = count.totalCount }
+        if let count = node.issues { repo.issues = count.totalCount }
+        repos[repo.id] = repo
+    }
+
+    private func checkRuns(_ id: String) async throws {
+        guard let client else { return }
+        let answer: API.Runs
+        do { answer = try await client.get("repos/\(id)/actions/runs?per_page=20") }
+        catch GitHubError.server(403), GitHubError.server(404) {
+            // One repository that is gone or off limits shouldn't look like GitHub being down.
+            repos[id, default: Repo(id: id)].checked = true
+            return
+        }
+        let before = repos[id]?.run
+        let chosen = API.pick(answer.workflowRuns, defaultBranch: repos[id]?.defaultBranch)
+
+        var run: Run?
+        if let chosen {
+            let unchanged = before?.id == chosen.id && before?.phase == chosen.phase && !chosen.phase.isActive
+            if unchanged { run = before } else {
+                let jobs: API.Jobs = try await client.get("repos/\(id)/actions/runs/\(chosen.id)/jobs?per_page=100")
+                run = chosen.model(jobs: jobs.jobs.map(\.model), typical: await usualLength(id, chosen.workflowId, client))
+            }
+        }
+        var repo = repos[id] ?? Repo(id: id)
+        repo.run = run
+        repo.checked = true
+        withAnimation(.smooth) { repos[id] = repo }
+
+        if let before, before.phase.isActive, let ended = answer.workflowRuns.first(where: { $0.id == before.id }), !ended.phase.isActive {
+            announce(id, before, ended.phase, ended.length)
+        }
+        let active = run?.phase.isActive == true
+        nextCheck[id] = .now + (active ? (visible ? 5 : 15) : (visible ? 20 : 60))
+    }
+
+    private func usualLength(_ id: String, _ workflow: Int, _ client: GitHubClient) async -> TimeInterval? {
+        if let known = typical[workflow] { return known }
+        let answer: API.Runs? = try? await client.get("repos/\(id)/actions/workflows/\(workflow)/runs?status=success&per_page=10")
+        let length = answer.flatMap { API.median($0.workflowRuns.map(\.length)) }
+        typical[workflow] = length
+        return length
+    }
+
+    private func announce(_ id: String, _ run: Run, _ phase: Phase, _ length: TimeInterval) {
+        let result = switch phase {
+        case .passed: "passed in \(Format.duration(length))"
+        case .failed: "failed after \(Format.duration(length))"
+        default: "was cancelled"
+        }
+        say("\(id.repoName): \(run.workflow) \(result)", passed: phase == .passed, route: .run(id, run.id))
+    }
+    private func clearNotice() {
+        if let notice, Date.now.timeIntervalSince(notice.at) > 7 { self.notice = nil }
+    }
+
+    private func stepDemo() {
+        for (id, script) in demoRuns {
+            let before = repos[id]?.run, run = script.run(at: .now)
+            if before != run { withAnimation(.smooth) { repos[id]?.run = run } }
+            if let before, before.phase.isActive, !run.phase.isActive { announce(id, run, run.phase, run.elapsed(at: .now)) }
+        }
+    }
+}

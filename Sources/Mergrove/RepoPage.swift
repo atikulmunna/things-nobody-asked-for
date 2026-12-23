@@ -1,0 +1,177 @@
+import SwiftUI
+
+struct RepoPage: View {
+    @Environment(Store.self) private var store
+    let id: String
+    @State var tab: RepoTab
+    @State private var open = true
+
+    private var repo: Repo { store.repos[id] ?? Repo(id: id) }
+    /// Whose it is and what it was forked from, where that isn't obvious.
+    private var origin: String? {
+        if let original = store.original(of: repo) { return "\(repo.owner)'s fork of your \(original.repoName)" }
+        let shared = store.sharedOrder.contains(id) ? "Shared by \(repo.owner)" : nil
+        return [shared, repo.parent.map { shared == nil ? "Fork of \($0)" : "a fork of \($0)" }].compactMap(\.self).joined(separator: ", ").nonEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
+                    Text(repo.name).font(.pageTitle).foregroundStyle(Palette.mist).textSelection(.enabled)
+                    if repo.isPrivate { Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(Palette.lichen).accessibilityLabel("Private") }
+                    PinButton(id: id, pinned: store.isPinned(id))
+                    Spacer()
+                    if let run = repo.run {
+                        Button { store.open(.run(id, run.id)) } label: {
+                            HStack(spacing: 8) {
+                                Ring(run.arcs, size: 18)
+                                Text(run.phase.isActive ? "\(run.workflow) is running" : "\(run.workflow) \(run.phase.spoken.lowercased())").font(.small).lineLimit(1)
+                            }
+                            .foregroundStyle(run.phase == .failed ? Palette.oxide : Palette.lichen)
+                            .padding(.leading, 7).padding(.trailing, 12).padding(.vertical, 6)
+                            .background(Palette.surface, in: .capsule).contentShape(.capsule)
+                        }
+                        .buttonStyle(Press()).help("Show this run")
+                    }
+                }
+                if let origin { Text(origin).font(.small).foregroundStyle(Palette.lichen) }
+                if let about = repo.about, !about.isEmpty { Text(about).font(.body13).foregroundStyle(Palette.lichen).lineLimit(2) }
+                HStack {
+                    Tabs(items: [(.readme, "Readme", .readme), (.pulls, count("Pull requests", repo.pullRequests), .pulls), (.issues, count("Issues", repo.issues), .issues),
+                                 (.runs, "Runs", .runs), (.code, "Code", .code)], selection: $tab)
+                    Spacer()
+                    if tab == .pulls || tab == .issues { Tabs(items: [(true, "Open"), (false, "Closed")], selection: $open) }
+                }
+                .padding(.top, 10)
+            }
+            .padding(.horizontal, 30).padding(.top, 16).padding(.bottom, 12)
+            .frame(maxWidth: 1040).frame(maxWidth: .infinity)
+            Line(light: 0.2)
+            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .onAppear { store.loadCounts() }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch tab {
+        case .readme:
+            Loaded("readme/\(id)") { try await store.readme(id) } content: { text in
+                page { MarkdownView(source: text, repo: id, breaks: false, skipTitle: repo.name).frame(maxWidth: .infinity, alignment: .leading) }
+            }
+        case .pulls:
+            Loaded("pulls/\(id)/\(open)") { try await store.pulls(id, open: open) } content: { list($0, "pull requests") }
+        case .issues:
+            Loaded("issues/\(id)/\(open)") { try await store.issues(id, open: open) } content: { list($0, "issues") }
+        case .runs:
+            Loaded("runs/\(id)", every: { $0.contains { $0.phase.isActive } ? 8 : 30 }) { try await store.runs(id) } content: { runs in
+                page(inset: 18) {
+                    LazyVStack(spacing: 1) {
+                        ForEach(runs) { RunRow(repo: id, run: $0) }
+                        if runs.isEmpty { Empty(text: "No workflow has run here yet") }
+                    }
+                }
+            }
+        case .code: CodeBrowser(repo: id)
+        }
+    }
+
+    private func list(_ threads: [ThreadSummary], _ kind: String) -> some View {
+        page(inset: 18) {
+            LazyVStack(spacing: 1) {
+                ForEach(threads) { ThreadRow(thread: $0, inRepo: true) }
+                if threads.isEmpty { Empty(text: "No \(open ? "open" : "closed") \(kind)") }
+            }
+        }
+    }
+    private func page(inset: CGFloat = 30, @ViewBuilder _ content: () -> some View) -> some View {
+        ScrollView { content().padding(.horizontal, inset).padding(.top, inset > 18 ? 20 : 10).padding(.bottom, 40).frame(maxWidth: 1040).frame(maxWidth: .infinity) }
+    }
+    private func count(_ title: String, _ n: Int) -> String { n > 0 ? "\(title) \(n.formatted(.number.notation(.compactName)))" : title }
+}
+
+private struct RunRow: View {
+    @Environment(Store.self) private var store
+    let repo: String, run: Run
+    var body: some View {
+        Row(height: 52) { store.open(.run(repo, run.id)) } content: {
+            Ring(run.phase, size: 16).frame(width: 20)
+            TwoLines(title: run.title ?? run.workflow, detail: "\(run.workflow) on \(run.branch)")
+            Spacer(minLength: 12)
+            if let finished = run.finished { Text(Format.duration(finished.timeIntervalSince(run.started))).font(.small).foregroundStyle(Palette.lichen).monospacedDigit() }
+            Text(Format.ago(run.started)).font(.small).foregroundStyle(Palette.lichen).frame(width: 96, alignment: .trailing)
+        }
+    }
+}
+
+/// A file reached through a link, with its neighbours beside it.
+struct FilePage: View {
+    @Environment(Store.self) private var store
+    let repo: String, path: String, ref: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(path.repoName).font(.pageTitle).foregroundStyle(Palette.mist)
+                Button("\(repo.repoName)\(ref == "HEAD" ? "" : " at \(ref.prefix(12))")") { store.open(.repo(repo, .code)) }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.lichen)
+            }
+            .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 14)
+            Line(light: 0.2)
+            CodeBrowser(repo: repo, ref: ref, folder: path.split(separator: "/").dropLast().joined(separator: "/"), file: path)
+        }
+    }
+}
+
+struct CodeBrowser: View {
+    @Environment(Store.self) private var store
+    let repo: String
+    var ref = "HEAD"
+    @State var folder = ""
+    @State var file: String?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Loaded("folder/\(repo)/\(ref)/\(folder)") { try await store.folder(repo, folder, ref: ref) } content: { entries in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        if !folder.isEmpty {
+                            Row(height: 30) { folder = folder.split(separator: "/").dropLast().joined(separator: "/") } content: {
+                                Image(systemName: "chevron.left").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.lichen).frame(width: 16)
+                                Text(folder.repoName).foregroundStyle(Palette.lichen).lineLimit(1)
+                            }
+                        }
+                        ForEach(entries) { entry in
+                            Row(selected: file == entry.path, height: 30) { if entry.isFolder { folder = entry.path } else { file = entry.path } } content: {
+                                Image(systemName: entry.isFolder ? "folder" : "doc").font(.system(size: 11)).foregroundStyle(Palette.lichen).frame(width: 16)
+                                Text(entry.name).foregroundStyle(Palette.mist).lineLimit(1).truncationMode(.middle)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 24)
+                }
+                // A link can also lead to a folder.
+                .onAppear { if let file, entries.contains(where: { $0.path == file && $0.isFolder }) { folder = file; self.file = nil } }
+            }
+            .frame(width: 270)
+            Line(vertical: true, light: 0)
+            Group {
+                if let file {
+                    Loaded("file/\(repo)/\(ref)/\(file)") { try await store.code(repo, file, ref: ref) } content: { viewer(file, $0) }
+                } else { Empty(text: "Pick a file") }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    @ViewBuilder private func viewer(_ path: String, _ code: CodeFile) -> some View {
+        let data = code.data
+        if let image = ["png", "jpg", "jpeg", "gif", "webp", "svg", "icns", "ico"].contains((path as NSString).pathExtension.lowercased()) ? NSImage(data: data) : nil {
+            Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: image.size.width, maxHeight: image.size.height).padding(30)
+        } else if path.lowercased().hasSuffix(".md") {
+            ScrollView { MarkdownView(source: String(decoding: data, as: UTF8.self), repo: repo, folder: path.split(separator: "/").dropLast().joined(separator: "/"), breaks: false).padding(30).frame(maxWidth: .infinity, alignment: .leading) }
+        } else if code.lines.isEmpty {
+            Empty(text: "This file can't be shown as text")
+        } else {
+            TextPane(lines: code.lines, paint: code.paint)
+        }
+    }
+}
