@@ -111,6 +111,24 @@ enum Preview {
             check("dropping it rearranges the wheel without running it", store.tools.firstIndex(of: wheel[0]) == 2 && Set(store.tools) == Set(wheel) && ran.isEmpty)
             store.reorder(wheel); await wait(0.3)
         } else { check("finds the tools to move", false) }
+        // A folder coloured after it was pinned shows its colour the next time the ring opens.
+        let tinted = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("Glass Ring colour test", isDirectory: true)
+        try? FileManager.default.removeItem(at: tinted); try? FileManager.default.createDirectory(at: tinted, withIntermediateDirectories: true)
+        let folderPin = Pin(path: tinted.path); ring.add(folderPin); ring.setOpen(true); await wait(0.4)
+        let plain = ring.pinContents(folderPin)
+        // Finder's own bytes for a yellow folder tagged Yellow with a chart symbol.
+        let yellow: [(String, [UInt8])] = [
+            ("com.apple.FinderInfo", [0, 0, 0, 0, 0, 0, 0, 0, 0x04, 0x0A] + [UInt8](repeating: 0, count: 22)),
+            ("com.apple.icon.folder#S", Array(#"{"sym":"chart.bar.xaxis.ascending"}"#.utf8)),
+            ("com.apple.metadata:_kMDItemUserTags", [UInt8]((try? PropertyListSerialization.data(fromPropertyList: ["Yellow\n5"], format: .binary, options: 0)) ?? Data())),
+        ]
+        for (name, bytes) in yellow { _ = setxattr(tinted.path, name, bytes, bytes.count, 0, 0) }
+        ring.setOpen(false); await wait(0.3); ring.setOpen(true); await wait(0.4)
+        let coloured = ring.pinContents(folderPin)
+        check("a folder coloured after pinning is redrawn when the ring opens", plain != nil && coloured != nil && plain !== coloured)
+        ring.setOpen(false); await wait(0.3); ring.setOpen(true); await wait(0.4)
+        check("an unchanged pin is not redrawn", ring.pinContents(folderPin) === coloured)
+        ring.remove(folderPin); try? FileManager.default.removeItem(at: tinted)
         while let p = Store.shared.pins.first { ring.remove(p) }; await wait(0.3); check("survives having no pins", ring.wantsOpen && ring.debug.pins == 0)
         ring.add(apps[0]); check("pins into an empty ring", ring.debug.pins == 1)
         ring.runTool = nil

@@ -85,7 +85,7 @@ private struct PinRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: pin.path))
+            Image(nsImage: pin.image())
                 .resizable()
                 .frame(width: 22, height: 22)
             VStack(alignment: .leading, spacing: 1) {

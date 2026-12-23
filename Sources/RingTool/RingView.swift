@@ -13,11 +13,18 @@ private final class PinState {
     let pin: Pin
     let layer = CALayer()
     var angle: Double?, gap = 0.0, kick = Spring(), offset = CGVector.zero, position = CGPoint.zero
+    private var signature = ""
     init(_ pin: Pin, scale: CGFloat) {
         self.pin = pin
-        layer.bounds = CGRect(x: 0, y: 0, width: 72, height: 72); layer.contentsScale = scale
-        layer.contents = pin.image().layerContents(forContentsScale: scale * 1.4); layer.opacity = 0
+        layer.bounds = CGRect(x: 0, y: 0, width: 72, height: 72); layer.contentsScale = scale; layer.opacity = 0
         layer.shadowRadius = 7; layer.shadowOffset = CGSize(width: 0, height: -4); layer.shadowOpacity = Store.shared.floating ? 0.38 : 0
+        refreshIcon()
+    }
+    /// Redraws the icon if the folder's colour, symbol or tags, or the app, changed since it was drawn.
+    @discardableResult func refreshIcon() -> Bool {
+        let now = pin.iconSignature
+        guard now != signature else { return false }
+        signature = now; layer.contents = pin.image().layerContents(forContentsScale: layer.contentsScale * 1.4); return true
     }
 }
 
@@ -139,7 +146,7 @@ final class RingView: NSView, NSDraggingSource {
 
     func setOpen(_ value: Bool) {
         cancel(\.dwellWork); cancel(\.closeWork); cancel(\.leaveWork); guard value != wantsOpen else { return }
-        wantsOpen = value; if value { rotTarget = 0; rot = Spring(); previousRot = 0; detent = 0; states.forEach { $0.angle = nil }; refreshTools(); tap() }; wake()
+        wantsOpen = value; if value { rotTarget = 0; rot = Spring(); previousRot = 0; detent = 0; states.forEach { $0.angle = nil; $0.refreshIcon() }; refreshTools(); tap() }; wake()
     }
     private var isMoving: Bool { moving != nil || movingTool != nil }
     private func closeSoon(_ delay: Double) { if wantsOpen, closeWork == nil, press == nil, toolPress == nil, !isMoving, message?.undo == nil { after(\.closeWork, delay) { [weak self] in self?.setOpen(false) } } }
@@ -493,6 +500,8 @@ final class RingView: NSView, NSDraggingSource {
     var undoPoint: CGPoint? { message?.undo == nil ? nil : designPoint(CGPoint(x: pill.frame.midX, y: pill.frame.midY)) }
     func toolPoint(_ t: WheelTool) -> CGPoint? { tools.first { $0.tool == t }?.position }
     func pinPoint(_ pin: Pin) -> CGPoint? { states.first { $0.pin == pin }?.position }
+    /// The pin's icon as the ring shows it, for the self-test.
+    func pinContents(_ pin: Pin) -> AnyObject? { states.first { $0.pin == pin }?.layer.contents as AnyObject? }
     var isHolding: Bool { isMoving }
     var debug: (open: Double, rot: Double, target: Double, focused: String, paused: Bool, pins: Int) { (open.x, rot.x, rotTarget, focused?.pin.title ?? "-", link?.isPaused ?? false, states.count) }
 

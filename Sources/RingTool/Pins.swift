@@ -11,8 +11,24 @@ struct Pin: Codable, Hashable {
     var title: String { FileManager.default.displayName(atPath: path).replacingOccurrences(of: ".app", with: "") }
 
     /// 72 pt artwork. App icons carry their own margins; folders are drawn to match.
+    /// What decides how the icon looks, cheap to read: a folder's colour, symbol and tags (macOS 26 keeps
+    /// them in extended attributes) or custom icon, and an app's date (an update can bring a new icon).
+    var iconSignature: String {
+        var parts = ["com.apple.FinderInfo", "com.apple.icon.folder#S", "com.apple.metadata:_kMDItemUserTags"].map { name -> String in
+            let n = getxattr(path, name, nil, 0, 0, 0)
+            guard n > 0 else { return "-" }
+            var bytes = [UInt8](repeating: 0, count: n)
+            return getxattr(path, name, &bytes, n, 0, 0) == n ? Data(bytes).base64EncodedString() : "?"
+        }
+        if !isApp { parts.append(FolderTint.hasContents(path) ? "full" : "empty") }
+        for file in isApp ? [path] : [path + "/Icon\r"] {
+            if let date = (try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date { parts.append("\(date.timeIntervalSinceReferenceDate)") }
+        }
+        return parts.joined(separator: "|")
+    }
+
     func image() -> NSImage {
-        let icon = NSWorkspace.shared.icon(forFile: path), inset: CGFloat = isApp ? 2 : 6
+        let icon = FolderTint.icon(for: path) ?? NSWorkspace.shared.icon(forFile: path), inset: CGFloat = isApp ? 2 : 6
         return NSImage(size: NSSize(width: 72, height: 72), flipped: false) { icon.draw(in: $0.insetBy(dx: inset, dy: inset)); return true }
     }
 
