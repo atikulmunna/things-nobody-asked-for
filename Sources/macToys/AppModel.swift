@@ -3,6 +3,7 @@ import ClipboardTool
 import MacToysKit
 import NotchTool
 import PinTool
+import RingTool
 import ServiceManagement
 import TerminalTool
 
@@ -17,9 +18,10 @@ final class AppModel: ObservableObject {
     let clipboard = ClipboardTool()
     let notch = NotchTool()
     let pin = PinTool()
+    let ring = RingTool()
     let terminal = TerminalTool()
     /// In the order they're listed.
-    var tools: [any Tool] { [clipboard, notch, pin, terminal] }
+    var tools: [any Tool] { [clipboard, notch, pin, ring, terminal] }
 
     @Published var page: Page = .general
     /// Bumped when a tool starts or stops, so Settings redraws its page.
@@ -81,10 +83,10 @@ final class AppModel: ObservableObject {
 }
 
 /// Switches for testing:
-///   MACTOYS_TOOLS=clipboard,notch,pin,terminal   start only these tools (saved choices untouched)
-///   MACTOYS_SETTINGS=general|clipboard|notch|pin|terminal   open Settings on that page at launch
+///   MACTOYS_TOOLS=clipboard,notch,pin,ring,terminal   start only these tools (saved choices untouched)
+///   MACTOYS_SETTINGS=general|clipboard|notch|pin|ring|terminal   open Settings on that page at launch
 ///   MACTOYS_APPEARANCE=light|dark
-/// Each tool keeps its own switches from before: GLASSCLIP_*, GLASSNOTCH_*, GLASSPIN_*, GLASSTERM_*.
+/// Each tool keeps its own switches from before: GLASSCLIP_*, GLASSNOTCH_*, GLASSPIN_*, GLASSRING_*, GLASSTERM_*.
 enum Launch {
     private static let environment = ProcessInfo.processInfo.environment
 

@@ -3,7 +3,7 @@
 //
 // The macToys logo is cut from Resources/macToys-logo.png (glass layers with a lightning bolt, on a
 // black background with a glow). The tools are Apple-style gradient squircles (sky blue, music red,
-// bridge gold, bay teal) with white glass glyphs, whose shadows are tinted with the icon's own colour.
+// bridge gold, meadow green, bay teal) with white glass glyphs, whose shadows are tinted with the icon's own colour.
 import AppKit
 import SwiftUI
 
@@ -112,6 +112,8 @@ let bridge = Palette(stops: [color(0xFFD35C), color(0xFFAC3E), color(0xF57A27)],
                      ink: [color(0xFFA63D), color(0xF0782C)])
 let bay = Palette(stops: [color(0x4FDCC6), color(0x23A9CB), color(0x2366D6)], deep: 0x15468F,
                   ink: [color(0x1FBFB4), color(0x2378D6)])
+let meadow = Palette(stops: [color(0xA6EB6A), color(0x3FCB6B), color(0x13995E)], deep: 0x0A6140,
+                     ink: [color(0x3CC86A), color(0x14965C)])
 func shadow(_ palette: Palette, _ alpha: CGFloat = 0.42) -> CGColor { color(palette.deep, alpha) }
 
 // MARK: Glyphs
@@ -276,6 +278,51 @@ func drawTerminalIcon(_ ctx: CGContext) {
     ctx.fillPath()
 }
 
+func drawRingIcon(_ ctx: CGContext) {
+    background(ctx, meadow.stops)
+    // The ring, opened from the right edge of the screen: a band of white glass, running off the
+    // top and bottom, around a frosted hub.
+    let hub = CGPoint(x: body.maxX, y: 512)
+    let band = CGMutablePath()
+    band.addArc(center: hub, radius: 560, startAngle: .pi / 2, endAngle: 3 * .pi / 2, clockwise: false)
+    band.addArc(center: hub, radius: 330, startAngle: 3 * .pi / 2, endAngle: .pi / 2, clockwise: true)
+    band.closeSubpath()
+    ctx.saveGState()
+    ctx.addPath(squircle(body, bodyRadius))
+    ctx.clip()
+    ctx.addPath(CGPath(ellipseIn: CGRect(x: hub.x - 250, y: hub.y - 250, width: 500, height: 500), transform: nil))
+    ctx.setFillColor(white(0.34))
+    ctx.fillPath()
+    glass(ctx, band, shadow: shadow(meadow, 0.45))
+    ctx.restoreGState()
+    // Quick actions on the hub.
+    for angle in [CGFloat(-40), 0, 40] {
+        let a = angle * .pi / 180, center = CGPoint(x: hub.x - cos(a) * 160, y: hub.y + sin(a) * 160)
+        ctx.addEllipse(in: CGRect(x: center.x - 27, y: center.y - 27, width: 54, height: 54))
+        ctx.setFillColor(white(0.96))
+        ctx.fillPath()
+    }
+    // Pinned apps along the band; the one under the pointer swells, like the Dock.
+    let apps: [(angle: CGFloat, size: CGFloat, colors: [CGColor])] = [
+        (-50, 100, [color(0x62C6FA), color(0x2F55CF)]),
+        (-25, 116, [color(0xFFD35C), color(0xF57A27)]),
+        (0, 156, [color(0xFF8A6B), color(0xC9214B)]),
+        (25, 116, [color(0x4FDCC6), color(0x2366D6)]),
+        (50, 100, [color(0x9AA6B8), color(0x4B5568)]),
+    ]
+    for app in apps {
+        let a = app.angle * .pi / 180, center = CGPoint(x: hub.x - cos(a) * 445, y: hub.y + sin(a) * 445)
+        let tile = squircle(CGRect(x: center.x - app.size / 2, y: center.y - app.size / 2, width: app.size, height: app.size), app.size * 0.24)
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -8), blur: 22, color: color(0x0A3D2A, 0.32))
+        ctx.addPath(tile)
+        ctx.setFillColor(app.colors[1])
+        ctx.fillPath()
+        ctx.restoreGState()
+        gradientFill(ctx, tile, app.colors, from: CGPoint(x: center.x, y: center.y - app.size / 2), to: CGPoint(x: center.x, y: center.y + app.size / 2))
+    }
+}
+
 /// The logo's rounded square in Resources/macToys-logo.png spans x 332–1184, y 86–948 (pixels from the
 /// top left), on a black background with a glow. Its corners are rounder than Apple's (about 30% of
 /// the width, against 22.5%), and macOS sets any icon that isn't exactly Apple's shape on a dark plate.
@@ -329,6 +376,7 @@ let icons: [(file: String, draw: ((CGContext) -> Void)?)] = [
     ("tool-clipboard", drawClipboardIcon),
     ("tool-notch", drawNotchIcon),
     ("tool-pin", drawPinIcon),
+    ("tool-ring", drawRingIcon),
     ("tool-terminal", drawTerminalIcon),
 ]
 let previews = CommandLine.arguments.count > 1 ? URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true) : nil

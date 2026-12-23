@@ -4,6 +4,7 @@ import ImageIO
 /// Sample history for screenshots and UI work, kept apart from the real one.
 ///
 ///   GLASSCLIP_DEMO=1            sample items in a temporary folder; the real clipboard is never read
+///   GLASSCLIP_DEMO_SCREENSHOT=<png>  with the demo, use this picture as the sample screenshot
 ///   GLASSCLIP_OPEN=1|emoji      open the panel (on the Emoji tab) at launch and keep it open
 ///   GLASSCLIP_SETTINGS=1        open Settings at launch
 ///   GLASSCLIP_APPEARANCE=light|dark
@@ -73,7 +74,7 @@ enum Demo {
             Capture(kind: .text, text: "Sounds good, let’s ship it on Friday 🚀",
                     sourceBundleID: "com.apple.MobileSMS", sourceAppName: "Messages", date: ago(1)),
         ]
-        if let png = sampleImage(screenshot: true) {
+        if let png = environment["GLASSCLIP_DEMO_SCREENSHOT"].flatMap({ try? Data(contentsOf: URL(fileURLWithPath: $0)) }) ?? sampleImage(screenshot: true) {
             samples.append(Capture(kind: .image, blobs: [Capture.Blob(type: NSPasteboard.PasteboardType.png.rawValue, data: png)],
                                    sourceBundleID: "com.apple.screenshot.launcher", sourceAppName: "Screenshot", date: ago(0.2)))
         }

@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.6</string>
+	<string>1.0.7</string>
 	<key>CFBundleVersion</key>
-	<string>9</string>
+	<string>11</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
@@ -29,7 +29,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Xcode Terminal asks Xcode which project is open, so each terminal starts in that project's folder, and passes ⌘B, ⌘R, ⌘U and ⌘. on to Xcode. Glass Notch asks Finder to move desktop icons out from under the stats widget.</string>
+	<string>Xcode Terminal asks Xcode which project is open, so each terminal starts in that project’s folder, and passes ⌘B, ⌘R, ⌘U and ⌘. on to Xcode. Glass Notch asks Finder to move desktop icons out from under the stats widget. Glass Ring asks Finder to empty the Trash when you click Empty Trash.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Glass Notch can silence one app while another plays. macOS counts that as access to the app’s audio; macToys never records or listens to it.</string>
 	<key>NSDesktopFolderUsageDescription</key>

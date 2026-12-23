@@ -17,6 +17,7 @@ let package = Package(
         .target(name: "ClipboardTool", dependencies: ["MacToysKit"], path: "Sources/ClipboardTool", swiftSettings: swift5),
         .target(name: "NotchTool", dependencies: ["MacToysKit"], path: "Sources/NotchTool", swiftSettings: swift5),
         .target(name: "PinTool", dependencies: ["MacToysKit"], path: "Sources/PinTool", swiftSettings: swift5),
+        .target(name: "RingTool", dependencies: ["MacToysKit"], path: "Sources/RingTool", swiftSettings: swift5),
         .target(
             name: "TerminalTool",
             dependencies: ["MacToysKit", .product(name: "SwiftTerm", package: "SwiftTerm")],
@@ -25,7 +26,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "macToys",
-            dependencies: ["MacToysKit", "ClipboardTool", "NotchTool", "PinTool", "TerminalTool"],
+            dependencies: ["MacToysKit", "ClipboardTool", "NotchTool", "PinTool", "RingTool", "TerminalTool"],
             path: "Sources/macToys",
             swiftSettings: swift5,
             linkerSettings: [
