@@ -269,7 +269,7 @@ private final class Meter: NSObject, URLSessionTaskDelegate, @unchecked Sendable
 
 enum API {
     struct Stored: Decodable, Sendable { let downloadUrl: URL? }
-    struct Runs: Decodable, Sendable { let workflowRuns: [WorkflowRun] }
+    struct Runs: Decodable, Sendable { let workflowRuns: [WorkflowRun], totalCount: Int? }
     struct WorkflowRun: Decodable, Sendable {
         let id: Int, workflowId: Int, runNumber: Int
         let name: String?, headBranch: String?, conclusion: String?

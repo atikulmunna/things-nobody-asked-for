@@ -400,9 +400,26 @@ final class Store {
         let parts = repo.split(separator: "/", maxSplits: 1).map(String.init)
         return ["o": parts.first ?? "", "n": parts.last ?? ""]
     }
-    func thread(_ repo: String, _ number: Int) async throws -> ThreadDetail {
-        let answer: API.ThreadAnswer = try await github().query(API.thread, parts(repo).merging(["k": number]) { $1 })
-        guard let thread = answer.repository?.model(repo: repo) else { throw GitHubError.server(404) }
+    /// An issue or pull request with at least so many of its newest comments, and all of its checks.
+    func thread(_ repo: String, _ number: Int, comments: Int = 0) async throws -> ThreadDetail {
+        let client = try github()
+        let answer: API.ThreadAnswer = try await client.query(API.thread, parts(repo).merging(["k": number]) { $1 })
+        guard let found = answer.repository?.issueOrPullRequest else { throw GitHubError.server(404) }
+        var earlier: [API.FullThread.Comment] = [], before = found.comments.previous
+        while let cursor = before, found.comments.nodes.count + earlier.count < comments {
+            let answer: API.EarlierAnswer = try await client.query(API.earlier, parts(repo).merging(["k": number, "c": cursor]) { $1 })
+            guard let page = answer.repository?.issueOrPullRequest?.comments else { break }
+            earlier = page.nodes + earlier; before = page.previous
+        }
+        // Every one of them counts: a merge asks first when a check has failed.
+        var checks: [API.FullThread.Context] = [], after = found.contexts?.next
+        while let cursor = after, let head = found.headRefOid {
+            let answer: API.ChecksAnswer = try await client.query(API.moreChecks, parts(repo).merging(["h": head, "c": cursor]) { $1 })
+            guard let page = answer.repository?.object?.statusCheckRollup?.contexts else { break }
+            checks += page.nodes; after = page.next
+        }
+        guard var thread = answer.repository?.model(repo: repo, earlier: earlier, checks: checks) else { throw GitHubError.server(404) }
+        thread.hasEarlierComments = before != nil
         return thread
     }
     func files(_ repo: String, _ number: Int) async throws -> [FileChange] {
@@ -410,28 +427,63 @@ final class Store {
         return files.map(\.model)
     }
     func commit(_ repo: String, _ sha: String) async throws -> API.FullCommit { try await github().get("repos/\(repo)/commits/\(Self.escape(sha))") }
-    func pulls(_ repo: String, open: Bool) async throws -> [ThreadSummary] {
-        let answer: API.Pulls = try await github().query(API.pulls, parts(repo).merging(["s": open ? ["OPEN"] : ["MERGED", "CLOSED"]]) { $1 })
-        guard let found = answer.repository else { throw GitHubError.server(404) }
-        return found.pullRequests.nodes.map(\.model)
+    func pulls(_ repo: String, open: Bool, count: Int = 0) async throws -> Listing<ThreadSummary> {
+        try await threads(count, parts(repo).merging(["s": open ? ["OPEN"] : ["MERGED", "CLOSED"]]) { $1 }) { client, variables in
+            let answer: API.Pulls = try await client.query(API.pulls, variables)
+            return answer.repository?.pullRequests
+        }
     }
-    func issues(_ repo: String, open: Bool) async throws -> [ThreadSummary] {
-        let answer: API.Issues = try await github().query(API.issues, parts(repo).merging(["s": [open ? "OPEN" : "CLOSED"]]) { $1 })
-        guard let found = answer.repository else { throw GitHubError.server(404) }
-        return found.issues.nodes.map(\.model)
+    func issues(_ repo: String, open: Bool, count: Int = 0) async throws -> Listing<ThreadSummary> {
+        try await threads(count, parts(repo).merging(["s": [open ? "OPEN" : "CLOSED"]]) { $1 }) { client, variables in
+            let answer: API.Issues = try await client.query(API.issues, variables)
+            return answer.repository?.issues
+        }
     }
-    func runs(_ repo: String) async throws -> [Run] {
-        let answer: API.Runs = try await github().get("repos/\(repo)/actions/runs?per_page=40")
-        return answer.workflowRuns.map { $0.model() }
+    /// Asks for one page after another until there are enough.
+    private func threads(_ count: Int, _ variables: [String: any Sendable],
+                         _ ask: (GitHubClient, [String: any Sendable]) async throws -> API.Nodes<API.Item>?) async throws -> Listing<ThreadSummary> {
+        let client = try github()
+        var list = Listing<ThreadSummary>(), variables = variables, next: String?
+        repeat {
+            guard let page = try await ask(client, variables) else { throw GitHubError.server(404) }
+            list.add(page.nodes.map(\.model), total: page.totalCount)
+            next = page.next
+            variables["c"] = next
+        } while next != nil && list.count < count
+        list.hasMore = next != nil
+        return list
     }
+    func runs(_ repo: String, count: Int = 0) async throws -> Listing<Run> {
+        let client = try github()
+        var list = Listing<Run>(), page = 1
+        repeat {
+            let answer: API.Runs = try await client.get("repos/\(repo)/actions/runs?per_page=40" + (page == 1 ? "" : "&page=\(page)"))
+            list.add(answer.workflowRuns.map { $0.model() }, total: answer.totalCount)
+            list.hasMore = answer.workflowRuns.count == 40 && list.count < answer.totalCount ?? .max
+            page += 1
+        } while list.hasMore && list.count < count
+        return list
+    }
+    /// All jobs of a run. A big matrix has hundreds, and the one that failed may well be the last.
+    private func jobs(_ repo: String, _ run: Int, _ client: GitHubClient) async throws -> [Job] {
+        var list = Listing<Job>()
+        for page in 1...10 {
+            let answer: API.Jobs = try await client.get("repos/\(repo)/actions/runs/\(run)/jobs?per_page=100" + (page == 1 ? "" : "&page=\(page)"))
+            list.add(answer.jobs.map(\.model), total: nil)
+            if answer.jobs.count < 100 { break }
+        }
+        return list.items
+    }
+    /// How many rows a list had when it was last on screen.
+    func known(_ key: String) -> Int { (kept[key] as? any Counted)?.count ?? 0 }
     func run(_ repo: String, _ id: Int) async throws -> Run {
         let client = try github()
         async let run: API.WorkflowRun = client.get("repos/\(repo)/actions/runs/\(id)")
-        async let jobs: API.Jobs = client.get("repos/\(repo)/actions/runs/\(id)/jobs?per_page=100")
+        async let jobs = jobs(repo, id, client)
         async let files: API.Artifacts = client.get("repos/\(repo)/actions/runs/\(id)/artifacts?per_page=100")
         let found = try await run
         // A run is worth showing without its files.
-        return found.model(jobs: try await jobs.jobs.map(\.model), artifacts: (try? await files.models) ?? [], typical: found.phase.isActive ? await usualLength(repo, found.workflowId, client) : nil)
+        return found.model(jobs: try await jobs, artifacts: (try? await files.models) ?? [], typical: found.phase.isActive ? await usualLength(repo, found.workflowId, client) : nil)
     }
     func download(_ file: Artifact, from repo: String) {
         do { downloads.start(file, from: repo, try github()) }
@@ -664,8 +716,7 @@ final class Store {
         if let chosen {
             let unchanged = before?.id == chosen.id && before?.phase == chosen.phase && !chosen.phase.isActive
             if unchanged { run = before } else {
-                let jobs: API.Jobs = try await client.get("repos/\(id)/actions/runs/\(chosen.id)/jobs?per_page=100")
-                run = chosen.model(jobs: jobs.jobs.map(\.model), typical: await usualLength(id, chosen.workflowId, client))
+                run = chosen.model(jobs: try await jobs(id, chosen.id, client), typical: await usualLength(id, chosen.workflowId, client))
             }
         }
         var repo = repos[id] ?? Repo(id: id)

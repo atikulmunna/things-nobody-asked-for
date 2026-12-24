@@ -90,7 +90,7 @@ struct ThreadDetails: View {
 }
 
 /// "1 file", "2 files".
-func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
+func count(_ n: Int, _ noun: String, _ many: String? = nil) -> String { "\(n) \(n == 1 ? noun : many ?? noun + "s")" }
 
 struct DiffCount: View {
     let added: Int, removed: Int

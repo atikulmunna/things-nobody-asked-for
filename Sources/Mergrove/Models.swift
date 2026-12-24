@@ -169,6 +169,7 @@ struct Remark: Identifiable, Equatable, Sendable {
     var path: String?
     var hunk: String?
     var replies: [Remark] = []
+    var hiddenReplies = 0
     var resolved = false
 }
 
@@ -210,6 +211,9 @@ struct ThreadDetail: Equatable, Sendable {
     var remarks: [Remark] = []
     var entries: [Entry] { (remarks.map(Entry.remark) + events.map(Entry.event)).sorted { $0.date < $1.date } }
     var checks: [Check] = []
+    var commentCount = 0, shownComments = 0, hasEarlierComments = false
+    /// What is left out of a very long conversation, in words.
+    var hidden: String?
 }
 
 struct DiffLine: Equatable, Sendable {

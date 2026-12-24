@@ -7,11 +7,13 @@ struct ThreadPage: View {
     @State var part = ThreadPart.talk
     @State private var jumpToEnd = false
     @State private var wide = false
+    /// How many comments to show at least. Very long conversations start with the newest.
+    @State private var comments = 0
 
     var body: some View {
         // Read here as well: a change while the page is loading would otherwise never reach the closures below.
         let _ = (part, wide)
-        Loaded("thread/\(repo)/\(number)", every: { $0.checks.contains { $0.phase.isActive } ? 15 : $0.isOpen && $0.canMerge && $0.mergeStatus == "UNKNOWN" ? 4 : nil }) { try await store.thread(repo, number) } content: { thread in
+        Loaded("thread/\(repo)/\(number)", amount: comments, every: { $0.checks.contains { $0.phase.isActive } ? 15 : $0.isOpen && $0.canMerge && $0.mergeStatus == "UNKNOWN" ? 4 : nil }) { try await store.thread(repo, number, comments: comments > 0 ? comments : store.known("thread/\(repo)/\(number)")) } content: { thread in
             VStack(alignment: .leading, spacing: 0) {
                 header(thread).padding(.horizontal, 30).padding(.top, 16).padding(.bottom, 14).frame(maxWidth: wide ? 1080 : 960, alignment: .leading).frame(maxWidth: .infinity)
                 Line(light: 0.2)
@@ -73,6 +75,7 @@ struct ThreadPage: View {
                     Line().padding(.bottom, 20)
                 }
                 RemarkView(remark: Remark(id: "body", author: thread.author, date: thread.created, body: thread.body.isEmpty ? "*No description*" : thread.body), repo: repo).padding(.bottom, 18)
+                if thread.hasEarlierComments || thread.hidden != nil { earlier(thread).padding(.bottom, 18) }
                 // Every comment and every run of activity between two comments is a part of its own.
                 let entries = thread.entries
                 ForEach(Array(entries.enumerated()), id: \.element.id) { i, entry in
@@ -95,6 +98,24 @@ struct ThreadPage: View {
           .onChange(of: thread.entries.last?.id) {
               if jumpToEnd, let last = thread.entries.last { jumpToEnd = false; withAnimation(.smooth) { scroll.scrollTo(last.id, anchor: .bottom) } }
           }
+        }
+    }
+
+    /// Where the start of a very long conversation is left out.
+    private func earlier(_ thread: ThreadDetail) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Line()
+            VStack(alignment: .leading, spacing: 8) {
+                if thread.hasEarlierComments {
+                    HStack(spacing: 10) {
+                        Button("Show earlier comments") { comments = thread.shownComments + 100 }.buttonStyle(Solid()).disabled(comments > thread.shownComments)
+                        Text("\(thread.shownComments.formatted()) of \(thread.commentCount.formatted())").monospacedDigit()
+                        if comments > thread.shownComments { ProgressView().controlSize(.mini) }
+                    }
+                }
+                if let hidden = thread.hidden { Text(hidden) }
+            }
+            .font(.small).foregroundStyle(Palette.lichen).padding(.leading, 38)
         }
     }
 
@@ -155,6 +176,7 @@ struct RemarkView: View {
                 }
                 if !remark.body.isEmpty { MarkdownView(source: remark.body, repo: repo) }
                 ForEach(remark.replies) { RemarkView(remark: $0, repo: repo).padding(.top, 10) }
+                if remark.hiddenReplies > 0 { Text("\(count(remark.hiddenReplies, "later reply", "later replies")) not shown").font(.small).foregroundStyle(Palette.lichen).padding(.top, 4) }
             }
         }
     }

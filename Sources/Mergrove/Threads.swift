@@ -7,7 +7,14 @@ extension API {
         var model: Person { Person(login: login, avatar: avatarUrl.flatMap(URL.init)) }
     }
     struct Total: Decodable, Sendable { let totalCount: Int }
-    struct Nodes<T: Decodable & Sendable>: Decodable, Sendable { let nodes: [T] }
+    struct Nodes<T: Decodable & Sendable>: Decodable, Sendable {
+        /// Lists that are read from the start have a next page, those read from the end a previous one.
+        struct PageInfo: Decodable, Sendable { let hasNextPage: Bool?, endCursor: String?, hasPreviousPage: Bool?, startCursor: String? }
+        let nodes: [T]
+        var totalCount: Int?, pageInfo: PageInfo?
+        var next: String? { pageInfo?.hasNextPage == true ? pageInfo?.endCursor : nil }
+        var previous: String? { pageInfo?.hasPreviousPage == true ? pageInfo?.startCursor : nil }
+    }
 
     struct Item: Decodable, Sendable {
         struct Repository: Decodable, Sendable { let nameWithOwner: String }
@@ -41,13 +48,13 @@ extension API {
 
     struct Pulls: Decodable, Sendable { struct Body: Decodable, Sendable { let pullRequests: Nodes<Item> }; let repository: Body? }
     static let pulls = """
-        query($o:String!,$n:String!,$s:[PullRequestState!]){repository(owner:$o,name:$n){pullRequests(first:50,states:$s,
-        orderBy:{field:UPDATED_AT,direction:DESC}){nodes{...P}}}} \(itemFields.components(separatedBy: "fragment I")[0])
+        query($o:String!,$n:String!,$s:[PullRequestState!],$c:String){repository(owner:$o,name:$n){pullRequests(first:50,after:$c,states:$s,
+        orderBy:{field:UPDATED_AT,direction:DESC}){totalCount pageInfo{hasNextPage endCursor} nodes{...P}}}} \(itemFields.components(separatedBy: "fragment I")[0])
         """
     struct Issues: Decodable, Sendable { struct Body: Decodable, Sendable { let issues: Nodes<Item> }; let repository: Body? }
     static let issues = """
-        query($o:String!,$n:String!,$s:[IssueState!]){repository(owner:$o,name:$n){issues(first:50,states:$s,
-        orderBy:{field:UPDATED_AT,direction:DESC}){nodes{...I}}}} fragment I\(itemFields.components(separatedBy: "fragment I")[1])
+        query($o:String!,$n:String!,$s:[IssueState!],$c:String){repository(owner:$o,name:$n){issues(first:50,after:$c,states:$s,
+        orderBy:{field:UPDATED_AT,direction:DESC}){totalCount pageInfo{hasNextPage endCursor} nodes{...I}}}} fragment I\(itemFields.components(separatedBy: "fragment I")[1])
         """
 
     struct ThreadAnswer: Decodable, Sendable {
@@ -55,8 +62,8 @@ extension API {
             let issueOrPullRequest: FullThread?, viewerPermission: String?
             let mergeCommitAllowed: Bool, squashMergeAllowed: Bool, rebaseMergeAllowed: Bool
 
-            func model(repo: String) -> ThreadDetail? {
-                guard var thread = issueOrPullRequest?.model(repo: repo) else { return nil }
+            func model(repo: String, earlier: [FullThread.Comment] = [], checks: [FullThread.Context] = []) -> ThreadDetail? {
+                guard var thread = issueOrPullRequest?.model(repo: repo, earlier: earlier, checks: checks) else { return nil }
                 thread.mergeMethods = [(mergeCommitAllowed, MergeMethod.merge), (squashMergeAllowed, .squash), (rebaseMergeAllowed, .rebase)].filter(\.0).map(\.1)
                 thread.canMerge = thread.isPullRequest && Node.canWrite(viewerPermission) && !thread.mergeMethods.isEmpty && !thread.headCommit.isEmpty
                 return thread
@@ -64,6 +71,31 @@ extension API {
         }
         let repository: Body?
     }
+    /// The comments before the ones already here.
+    struct EarlierAnswer: Decodable, Sendable {
+        struct Thread: Decodable, Sendable { let comments: Nodes<FullThread.Comment>? }
+        struct Body: Decodable, Sendable { let issueOrPullRequest: Thread? }
+        let repository: Body?
+    }
+    static let earlier = """
+        query($o:String!,$n:String!,$k:Int!,$c:String!){repository(owner:$o,name:$n){issueOrPullRequest(number:$k){
+        ... on Issue{comments(last:100,before:$c){pageInfo{hasPreviousPage startCursor} nodes{id body createdAt author{...A}}}}
+        ... on PullRequest{comments(last:100,before:$c){pageInfo{hasPreviousPage startCursor} nodes{id body createdAt author{...A}}}}}}} fragment A on Actor{login avatarUrl(size:64)}
+        """
+    /// The checks after the ones already here.
+    struct ChecksAnswer: Decodable, Sendable {
+        struct Commit: Decodable, Sendable { let statusCheckRollup: FullThread.Head.Commit.Rollup? }
+        struct Body: Decodable, Sendable { let object: Commit? }
+        let repository: Body?
+    }
+    static let moreChecks = """
+        query($o:String!,$n:String!,$h:GitObjectID!,$c:String!){repository(owner:$o,name:$n){object(oid:$h){... on Commit{statusCheckRollup{contexts(first:100,after:$c){\(checkFields)}}}}}}
+        """
+    private static let checkFields = """
+        pageInfo{hasNextPage endCursor} nodes{
+        ... on CheckRun{databaseId name status conclusion startedAt completedAt detailsUrl checkSuite{workflowRun{databaseId workflow{name}}}}
+        ... on StatusContext{context state targetUrl}}
+        """
     struct FullThread: Decodable, Sendable {
         struct Milestone: Decodable, Sendable { let title: String }
         struct People: Decodable, Sendable { let totalCount: Int, nodes: [Actor] }
@@ -100,8 +132,10 @@ extension API {
         let reviewRequests: Nodes<Request>?, latestReviews: Nodes<Latest>?, allCommits: Pushed?, timelineItems: Nodes<Happening>?
         let comments: Nodes<Comment>, reviews: Nodes<Review>?, reviewThreads: Nodes<ReviewThread>?, commits: Nodes<Head>?
 
-        func model(repo: String) -> ThreadDetail {
-            var remarks = comments.nodes.map { Remark(id: $0.id, author: $0.author?.model, date: $0.createdAt, body: $0.body) }
+        var contexts: Nodes<Context>? { commits?.nodes.first?.commit.statusCheckRollup?.contexts }
+
+        func model(repo: String, earlier: [Comment] = [], checks more: [Context] = []) -> ThreadDetail {
+            var remarks = (earlier + comments.nodes).map { Remark(id: $0.id, author: $0.author?.model, date: $0.createdAt, body: $0.body) }
             for review in reviews?.nodes ?? [] {
                 let verdict: Remark.Verdict? = review.state == "APPROVED" ? .approved : review.state == "CHANGES_REQUESTED" ? .changesRequested : nil
                 // A review that only holds line comments has no words of its own.
@@ -112,10 +146,10 @@ extension API {
                 guard let first = thread.comments.nodes.first else { continue }
                 remarks.append(Remark(id: thread.id, author: first.author?.model, date: first.createdAt, body: first.body, path: thread.path, hunk: first.diffHunk,
                                       replies: thread.comments.nodes.dropFirst().map { Remark(id: $0.id, author: $0.author?.model, date: $0.createdAt, body: $0.body) },
-                                      resolved: thread.isResolved))
+                                      hiddenReplies: max(0, (thread.comments.totalCount ?? 0) - thread.comments.nodes.count), resolved: thread.isResolved))
             }
             let order: [Phase] = [.failed, .running, .waiting, .blocked, .cancelled, .passed, .skipped]
-            let checks = (commits?.nodes.first?.commit.statusCheckRollup?.contexts.nodes ?? []).map(\.model)
+            let checks = ((contexts?.nodes ?? []) + more).map(\.model)
                 .sorted { (order.firstIndex(of: $0.phase) ?? 9, $0.name) < (order.firstIndex(of: $1.phase) ?? 9, $1.name) }
             let commits = allCommits?.nodes.map(\.commit.model) ?? []
             var reviewers = (reviewRequests?.nodes ?? []).compactMap { $0.requestedReviewer?.model.map { Reviewer(person: $0, state: .asked) } }
@@ -133,7 +167,17 @@ extension API {
                                 events: API.events(timelineItems?.nodes ?? [], commits: commits, repo: repo, created: createdAt),
                                 base: baseRefName ?? "", head: headRefName ?? "", additions: additions ?? 0, deletions: deletions ?? 0,
                                 files: changedFiles ?? 0, conflicts: mergeable == "CONFLICTING", headCommit: headRefOid ?? "", mergeStatus: mergeStateStatus ?? "",
-                                canClose: viewerCanClose ?? false, canReopen: viewerCanReopen ?? false, remarks: remarks.sorted { $0.date < $1.date }, checks: checks)
+                                canClose: viewerCanClose ?? false, canReopen: viewerCanReopen ?? false, remarks: remarks.sorted { $0.date < $1.date }, checks: checks,
+                                commentCount: comments.totalCount ?? 0, shownComments: earlier.count + comments.nodes.count, hidden: hidden)
+        }
+        /// What is left out of the conversation, in words. The newest is always there.
+        private var hidden: String? {
+            func part<T>(_ list: Nodes<T>?, _ noun: String) -> String? {
+                list.flatMap { list in list.totalCount.flatMap { $0 > list.nodes.count ? "\(list.nodes.count) of \($0.formatted()) \(noun)" : nil } }
+            }
+            let parts = [part(reviews, "reviews"), part(reviewThreads, "discussions about code"),
+                         timelineItems?.pageInfo?.hasPreviousPage == true ? "\(timelineItems?.nodes.count ?? 0) other events" : nil].compactMap(\.self)
+            return parts.isEmpty ? nil : "Only the newest \(parts.formatted(.list(type: .and).locale(Locale(identifier: "en")))) are shown"
         }
     }
     private static let shared = """
@@ -143,15 +187,13 @@ extension API {
     private static let linkedPlace = "{nodes{number title state repository{nameWithOwner}}}"
     static let thread = """
         query($o:String!,$n:String!,$k:Int!){repository(owner:$o,name:$n){viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed issueOrPullRequest(number:$k){__typename
-        ... on Issue{\(shared) linked:closedByPullRequestsReferences(first:5,includeClosedPrs:true)\(linkedPlace) \(timeline(pull: false)) comments(last:100){nodes{id body createdAt author{...A}}}}
+        ... on Issue{\(shared) linked:closedByPullRequestsReferences(first:5,includeClosedPrs:true)\(linkedPlace) \(timeline(pull: false)) comments(last:100){totalCount pageInfo{hasPreviousPage startCursor} nodes{id body createdAt author{...A}}}}
         ... on PullRequest{\(shared) isDraft reviewDecision linked:closingIssuesReferences(first:5)\(linkedPlace) \(timeline(pull: true))
         reviewRequests(first:20){nodes{requestedReviewer\(reviewer)}} latestReviews(first:20){nodes{state author{...A}}}
         allCommits:commits(last:100){totalCount nodes{commit{oid messageHeadline committedDate author{name user{...A}} statusCheckRollup{state}}}} baseRefName headRefName additions deletions changedFiles mergeable mergeStateStatus headRefOid
-        comments(last:100){nodes{id body createdAt author{...A}}} reviews(last:60){nodes{id state body submittedAt author{...A}}}
-        reviewThreads(last:60){nodes{id isResolved path comments(first:20){nodes{id body createdAt diffHunk author{...A}}}}}
-        commits(last:1){nodes{commit{statusCheckRollup{contexts(first:80){nodes{
-        ... on CheckRun{databaseId name status conclusion startedAt completedAt detailsUrl checkSuite{workflowRun{databaseId workflow{name}}}}
-        ... on StatusContext{context state targetUrl}}}}}}}}}}} fragment A on Actor{login avatarUrl(size:64)}
+        comments(last:100){totalCount pageInfo{hasPreviousPage startCursor} nodes{id body createdAt author{...A}}} reviews(last:60){totalCount nodes{id state body submittedAt author{...A}}}
+        reviewThreads(last:60){totalCount nodes{id isResolved path comments(first:20){totalCount nodes{id body createdAt diffHunk author{...A}}}}}
+        commits(last:1){nodes{commit{statusCheckRollup{contexts(first:80){\(checkFields)}}}}}}}}} fragment A on Actor{login avatarUrl(size:64)}
         """
 
     struct File: Decodable, Sendable {

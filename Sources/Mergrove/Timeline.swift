@@ -203,7 +203,7 @@ extension API {
                 match.output.1.replacing(/(?<small>[a-z])(?<big>[A-Z])/) { "\($0.output.small)_\($0.output.big)" }.uppercased()
             }
         }
-        return "timelineItems(last:100,itemTypes:[\(types.joined(separator: ","))]){nodes{__typename \(parts.joined(separator: " "))}}"
+        return "timelineItems(last:100,itemTypes:[\(types.joined(separator: ","))]){pageInfo{hasPreviousPage} nodes{__typename \(parts.joined(separator: " "))}}"
     }
 
     /// One commit with its files, from the REST address.

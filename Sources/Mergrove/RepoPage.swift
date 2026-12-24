@@ -3,6 +3,8 @@ import SwiftUI
 struct RepoPage: View {
     @Environment(Store.self) private var store
     let id: String
+    /// How many rows to show at least, by list. "Show more" adds a page.
+    @State private var rows: [String: Int] = [:]
     @State var tab: RepoTab
     /// The branch or commit the readme and the files come from.
     @State var ref = "HEAD"
@@ -64,15 +66,19 @@ struct RepoPage: View {
                 page { MarkdownView(source: text, repo: id, ref: ref, breaks: false, skipTitle: repo.name).frame(maxWidth: .infinity, alignment: .leading) }.id(ref)
             }
         case .pulls:
-            Loaded("pulls/\(id)/\(open)") { try await store.pulls(id, open: open) } content: { list($0, "pull requests") }
+            let key = "pulls/\(id)/\(open)"
+            Loaded(key, amount: rows[key] ?? 0) { try await store.pulls(id, open: open, count: rows[key] ?? store.known(key)) } content: { list($0, key, "pull requests") }
         case .issues:
-            Loaded("issues/\(id)/\(open)") { try await store.issues(id, open: open) } content: { list($0, "issues") }
+            let key = "issues/\(id)/\(open)"
+            Loaded(key, amount: rows[key] ?? 0) { try await store.issues(id, open: open, count: rows[key] ?? store.known(key)) } content: { list($0, key, "issues") }
         case .runs:
-            Loaded("runs/\(id)", every: { $0.contains { $0.phase.isActive } ? 8 : 30 }) { try await store.runs(id) } content: { runs in
+            let key = "runs/\(id)"
+            Loaded(key, amount: rows[key] ?? 0, every: { $0.items.contains { $0.phase.isActive } ? 8 : 30 }) { try await store.runs(id, count: rows[key] ?? store.known(key)) } content: { runs in
                 page(inset: 18) {
                     LazyVStack(spacing: 1) {
-                        ForEach(runs) { RunRow(repo: id, run: $0) }
-                        if runs.isEmpty { Empty(text: "No workflow has run here yet") }
+                        ForEach(runs.items) { RunRow(repo: id, run: $0) }
+                        more(runs, key, 40)
+                        if runs.items.isEmpty { Empty(text: "No workflow has run here yet") }
                     }
                 }
             }
@@ -80,13 +86,17 @@ struct RepoPage: View {
         }
     }
 
-    private func list(_ threads: [ThreadSummary], _ kind: String) -> some View {
+    private func list(_ threads: Listing<ThreadSummary>, _ key: String, _ kind: String) -> some View {
         page(inset: 18) {
             LazyVStack(spacing: 1) {
-                ForEach(threads) { ThreadRow(thread: $0, inRepo: true) }
-                if threads.isEmpty { Empty(text: "No \(open ? "open" : "closed") \(kind)") }
+                ForEach(threads.items) { ThreadRow(thread: $0, inRepo: true) }
+                more(threads, key, 50)
+                if threads.items.isEmpty { Empty(text: "No \(open ? "open" : "closed") \(kind)") }
             }
         }
+    }
+    @ViewBuilder private func more<Item>(_ list: Listing<Item>, _ key: String, _ step: Int) -> some View {
+        if list.hasMore { MoreRow(list: list, loading: (rows[key] ?? 0) > list.count) { rows[key] = list.count + step } }
     }
     private func page(inset: CGFloat = 30, @ViewBuilder _ content: () -> some View) -> some View {
         ScrollView { content().padding(.horizontal, inset).padding(.top, inset > 18 ? 20 : 10).padding(.bottom, 40).frame(maxWidth: 1040).frame(maxWidth: .infinity) }

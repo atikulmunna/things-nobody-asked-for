@@ -11,6 +11,8 @@ struct Loaded<Value: Sendable, Content: View>: View {
     @Environment(Store.self) private var store
     @Environment(\.isCovered) private var covered
     let key: String
+    /// How much of a long list to ask for. When it grows, what is known stays on screen until the rest is there.
+    var amount = 0
     /// Seconds until asking again, for things that change while you watch. Nil asks once.
     var every: ((Value) -> Double?)?
     let load: () async throws -> Value
@@ -24,8 +26,8 @@ struct Loaded<Value: Sendable, Content: View>: View {
     @State private var tries = 0
     @State private var me = UUID()
 
-    init(_ key: String, every: ((Value) -> Double?)? = nil, load: @escaping () async throws -> Value, @ViewBuilder content: @escaping (Value) -> Content) {
-        self.key = key; self.every = every; self.load = load; self.content = content
+    init(_ key: String, amount: Int = 0, every: ((Value) -> Double?)? = nil, load: @escaping () async throws -> Value, @ViewBuilder content: @escaping (Value) -> Content) {
+        self.key = key; self.amount = amount; self.every = every; self.load = load; self.content = content
     }
 
     var body: some View {
@@ -40,7 +42,7 @@ struct Loaded<Value: Sendable, Content: View>: View {
             }
             else { ProgressView().controlSize(.small).padding(.top, 40).frame(maxWidth: .infinity) }
         }
-        .task(id: "\(key) \(store.ready) \(store.edits) \(covered) \(tries)") { await ask() }
+        .task(id: "\(key) \(store.ready) \(store.edits) \(covered) \(tries) \(amount)") { await ask() }
         .onDisappear { store.answered(.page(me)) }
     }
 
@@ -49,7 +51,7 @@ struct Loaded<Value: Sendable, Content: View>: View {
         store.answered(.page(me))
         if let known = store.kept[key] as? Value { value = known; shown = key }
         guard store.ready, !covered else { return }
-        let question = "\(key) \(store.edits)"
+        let question = "\(key) \(store.edits) \(amount)"
         if answered == question, shown == key, let value, every?(value) == nil { return }
         var failures = 0
         while !Task.isCancelled {
