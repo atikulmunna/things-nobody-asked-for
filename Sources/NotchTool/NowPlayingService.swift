@@ -15,6 +15,8 @@ struct NowPlayingInfo: Equatable {
     var playing = false
 
     var hasContent: Bool { !title.isEmpty }
+    /// A notification sound (WhatsApp's ping is 2 seconds): a player to macOS, but not music to anyone.
+    var isSoundEffect: Bool { duration > 0 && duration < 10 }
 
     func elapsed(at date: Date) -> Double {
         var value = elapsed
@@ -70,6 +72,12 @@ final class NowPlayingService: ObservableObject {
     }
     private var current = Current()
     private var currentPID: Int?
+    /// macOS's current player is only a notification sound, which isn't shown.
+    private var currentIsEffect = false
+    /// The last current player that wasn't a notification sound: the controls go back to it.
+    private var lastRealPID: Int?
+    private var electing = false
+    private var lastElect: (pid: Int, at: Date)?
     private let stream = PlayersStream()
     /// The player kept on show: the one swiped to, or the one that was showing when the notch opened.
     private var pick: Int?
@@ -225,9 +233,16 @@ final class NowPlayingService: ObservableObject {
     var isSilenced: Bool { shownPID.map(silencer.silenced.contains) ?? false }
 
     private func playersChanged(_ all: [MediaPlayer], current pid: Int?) {
-        // The current player always counts; others need a track to show.
-        players = all.filter { $0.info.hasContent || $0.pid == pid }
+        // The current player always counts; others need a track to show. Notification sounds never do.
+        currentIsEffect = all.first { $0.pid == pid }?.info.isSoundEffect ?? current.info.isSoundEffect
+        players = all.filter { !$0.info.isSoundEffect && ($0.info.hasContent || $0.pid == pid) }
         currentPID = pid
+        if !currentIsEffect {
+            if let pid { lastRealPID = pid }
+        } else if let effect = all.first(where: { $0.pid == pid }), !effect.info.playing,
+                  let back = players.first(where: { $0.pid == lastRealPID }) ?? players.first(where: { $0.info.playing }) {
+            giveControlBack(to: back)
+        }
         if let pick, !players.contains(where: { $0.pid == pick }) { releasePick() }
         restoreSoundIfDone()
         refreshShown()
@@ -287,7 +302,7 @@ final class NowPlayingService: ObservableObject {
                 self.refreshShown()
             }
         }
-        show(pick ?? audiblePID ?? currentPID)
+        show(pick ?? audiblePID ?? (currentIsEffect ? players.first?.pid : currentPID))
     }
 
     private func show(_ pid: Int?) {
@@ -297,7 +312,7 @@ final class NowPlayingService: ObservableObject {
         }
         let other = shownOther
         if canControl != (other == nil) { canControl = other == nil }
-        let next = other.map { Current(info: $0.info, artwork: $0.artwork, artworkColor: $0.artworkColor) } ?? current
+        let next = other.map { Current(info: $0.info, artwork: $0.artwork, artworkColor: $0.artworkColor) } ?? (currentIsEffect ? Current() : current)
         let sourceChanged = next.info.bundleID != info.bundleID
         if next.info != info { info = next.info }
         if next.artwork !== artwork { artwork = next.artwork }
@@ -643,6 +658,53 @@ final class NowPlayingService: ObservableObject {
         }
         do { try process.run() } catch { run("seek", String(Int64(seconds * 1_000_000))) }
     }
+
+    /// A notification sound stays macOS's current player after it ends (WhatsApp's ping does), so
+    /// play, pause and seek, the notch's and the keyboard's, would go to it instead of the music.
+    /// This makes the music current again (see glassnotch_elect in Helpers/MediaRemoteSeek.m).
+    private func giveControlBack(to player: MediaPlayer) {
+        guard !electing, lastElect.map({ $0.pid != player.pid || Date().timeIntervalSince($0.at) > 5 }) ?? true,
+              let helper = seekHelperURL, FileManager.default.fileExists(atPath: helper.path) else { return }
+        electing = true
+        lastElect = (player.pid, Date())
+        let ids = [player.appID, player.client].reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        let perl = self.perl, loader = Self.electLoader, pid = player.pid, name = player.appID
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            func step(_ name: String, _ app: String) -> Bool {
+                let process = Process()
+                process.executableURL = perl
+                process.arguments = ["-e", loader, helper.path]
+                process.environment = ["GLASSNOTCH_ELECT_STEP": name, "GLASSNOTCH_ELECT_APP": app, "GLASSNOTCH_ELECT_PID": String(pid)]
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                guard (try? process.run()) != nil else { return false }
+                process.waitUntilExit()
+                return process.terminationStatus == 0
+            }
+            // Override in one process, clear in the next (see the helper), whatever the first did.
+            var elected = false
+            for id in ids where !elected {
+                _ = step("set", id)
+                elected = step("clear", id)
+            }
+            let done = elected
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.electing = false
+                    notchTrace("players: controls back to \(name) after a notification sound: \(done ? "done" : "failed")")
+                }
+            }
+        }
+    }
+
+    private static let electLoader = """
+        use DynaLoader;
+        my $h = DynaLoader::dl_load_file($ARGV[0], 0) or exit 2;
+        my $s = DynaLoader::dl_find_symbol($h, "glassnotch_elect") or exit 2;
+        DynaLoader::dl_install_xsub("main::glassnotch_elect", $s);
+        main::glassnotch_elect();
+        exit 1;
+        """
 
     /// Loads the seek helper into the system perl and calls it (see Helpers/MediaRemoteSeek.m).
     private static let seekLoader = """

@@ -7,7 +7,7 @@
 <p align="center">Small tools that make the Mac work the way I want, in one menu bar app, like PowerToys on Windows.</p>
 
 <p align="center">
-  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mactoys-v1.0.7-c/macToys-1.0.7-c.dmg"><img src="docs/download.png" width="208" alt="Download macToys for Mac"></a>
+  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mactoys-v1.0.8/macToys-1.0.8.dmg"><img src="docs/download.png" width="208" alt="Download macToys for Mac"></a>
 </p>
 
 <p align="center">
@@ -185,7 +185,7 @@ numbers to Glass Notch. No credentials are read.
 
 ## Install
 
-Download `macToys-1.0.7-c.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.7-c),
+Download `macToys-1.0.8.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.8),
 open it and drag macToys into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then

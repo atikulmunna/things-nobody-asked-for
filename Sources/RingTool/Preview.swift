@@ -67,9 +67,10 @@ enum Preview {
         for (a, b) in zip(apps, folders) { ring.add(b); ring.add(a) }; apps[3...].forEach { ring.add($0) }
         check("apps first, then folders, each in the order added", Store.shared.pins == apps + folders)
         await wait(1.6); check("rests closed and idle", ring.debug.open < 0.01 && ring.debug.paused && panel.ignoresMouseEvents)
-        move(599, 200); await wait(0.05); check("waits for the open delay", !ring.wantsOpen)
+        move(599, 220); await wait(0.9); check("stays shut past the end of the visible edge", !ring.wantsOpen)
+        move(599, 300); await wait(0.05); check("waits for the open delay", !ring.wantsOpen)
         move(300, 360); await wait(0.25); check("a quick brush of the edge does not open it", !ring.wantsOpen)
-        move(599, 200); await wait(0.9); check("opens along the longer edge", ring.wantsOpen && abs(ring.debug.open - 1) < 0.02)
+        move(599, 270); await wait(0.9); check("opens near the end of the visible edge", ring.wantsOpen && abs(ring.debug.open - 1) < 0.02)
         let top = (x: 600 - 176 * cos(78 * Double.pi / 180), y: 360 - 176 * sin(78 * Double.pi / 180))
         move(top.x, top.y); await wait(0.4); check("the first app is at the top", ring.debug.focused == apps[0].title && !panel.ignoresMouseEvents)
         scroll(-90); scroll(-90); await wait(0.7); check("scrolling reveals the last pin and stops there", abs(ring.debug.target + 26) < 0.01 && ring.debug.focused == apps[1].title)

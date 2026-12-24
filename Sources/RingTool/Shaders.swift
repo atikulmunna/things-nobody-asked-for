@@ -22,7 +22,7 @@ static float body(float2 p, constant Uniforms &u) {
     float2 c = float2(u.size.x, u.size.y * .5);
     float o = saturate(u.open);
     float d = roundBox(p - float2(c.x + 2 + 60 * o, c.y), float2(8, u.near.z), 8);
-    d = smin(d, length(p - float2(c.x + 8 + 60 * o, u.near.x)) - u.near.y, 30);
+    d = smin(d, length(p - float2(c.x + 8 + 60 * o, u.near.x)) - u.near.y, 8); // a small bump where the pointer nears
     float l = length(p - c);
     if (u.focus.w < .5) { // the outer ring and its swell, unless the pins float on their own
         d = min(d, abs(l - 176 * u.open) - mix(-24.f, 57.f, u.open));

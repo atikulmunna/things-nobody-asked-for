@@ -157,8 +157,10 @@ final class RingView: NSView, NSDraggingSource {
         guard let window else { return }
         pointer = designPoint(CGPoint(x: screenPoint.x - window.frame.minX, y: screenPoint.y - window.frame.minY))
         (distance, angle) = polar(pointer)
-        let atEdge = pointer.x > W - 4 && pointer.x < W + 2 && abs(pointer.y - CY) < min(355, edgeHalf + 104)
-        let reachable = fileDragActive ? pointer.x > W - 40 && abs(pointer.y - CY) < min(355, edgeHalf + 134) : atEdge && pressedButtons() == 0
+        // The ring opens only along the edge you can see (its rounded ends included); a file being
+        // dragged in gets a little more room, so a drop doesn't miss.
+        let atEdge = pointer.x > W - 4 && pointer.x < W + 2 && abs(pointer.y - CY) < min(355, edgeHalf + 16)
+        let reachable = fileDragActive ? pointer.x > W - 40 && abs(pointer.y - CY) < min(355, edgeHalf + 48) : atEdge && pressedButtons() == 0
         if !wantsOpen {
             if reachable { if dwellWork == nil { after(\.dwellWork, fileDragActive ? 0.05 : Store.shared.delay) { [weak self] in self?.setOpen(true) } } } else { cancel(\.dwellWork) }
         } else if distance < R + 64 || dragPoint != nil { cancel(\.closeWork) } else { closeSoon(0.35) }
@@ -485,7 +487,8 @@ final class RingView: NSView, NSDraggingSource {
 
         var u = GlassUniforms(); u.size = SIMD2(Float(W), Float(H)); u.open = Float(open.x); u.dark = isDark ? 1 : 0; u.rot = Float(rot.x * .pi / 180)
         u.focus = SIMD4(Float(focusX.x), Float(focusY.x), focusR.x < -12 ? -400 : Float(focusR.x), Store.shared.floating ? 1 : 0)
-        u.near = SIMD4(Float(nearY), near.x < 0.02 ? -400 : Float(-26 + 50 * near.x), Float(edgeHalf), onLeft ? 1 : 0)
+        // The resting strip bulges to about 1.4 times its depth as the pointer comes close (it was 3.3).
+        u.near = SIMD4(Float(nearY), near.x < 0.02 ? -400 : Float(-26 + 41 * near.x), Float(edgeHalf), onLeft ? 1 : 0)
         u.glass = Store.shared.style.lens; u.look = Store.shared.style.face
         let sun = min(0.2, max(-1, -0.35 + (pointer.x - W) / 900 * 0.6)); u.light = SIMD2(Float(onLeft ? -sun : sun), -0.85)
         if let r = ripple { u.ripple = SIMD4(Float(r.x), Float(r.y), Float(r.t * 520), Float(pow(1 - r.t / 0.75, 2))) }

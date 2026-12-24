@@ -5,6 +5,8 @@ struct MediaPlayer: Identifiable {
     let pid: Int
     /// The app people know (Safari, not the WebKit process that plays for it).
     var appID: String
+    /// The process's own app, which for a browser's media is WebKit rather than Safari.
+    var client: String
     var name: String?
     var info: NowPlayingInfo
     var artwork: NSImage?
@@ -149,7 +151,7 @@ private final class PlayersParser: @unchecked Sendable {
         if let timestamp = number("timestamp") { info.timestamp = Date(timeIntervalSince1970: timestamp) }
         info.rate = number("rate") ?? 1
         info.playing = object["playing"] as? Bool ?? false
-        return MediaPlayer(pid: pid, appID: app, name: object["name"] as? String, info: info,
+        return MediaPlayer(pid: pid, appID: app, client: bundle, name: object["name"] as? String, info: info,
                            artwork: artwork[pid]?.image, artworkColor: artwork[pid]?.color)
     }
 }
