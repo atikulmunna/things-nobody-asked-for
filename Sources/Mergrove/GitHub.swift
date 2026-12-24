@@ -6,6 +6,13 @@ enum GitHubError: Error, Equatable {
     case refused(String)
     /// The answer to a change got lost, so it may or may not have happened.
     case unsure
+    /// Something came back, but not what was asked for. The sign-in page of a hotel's network does that too.
+    case unreadable
+    /// GitHub gave up on a question, usually because it took too long.
+    case busy
+
+    /// For an answer that isn't the one hoped for.
+    init(status: Int?) { self = if let status, status >= 400 { .server(status) } else { .unreadable } }
 
     var message: String {
         switch self {
@@ -16,17 +23,21 @@ enum GitHubError: Error, Equatable {
         case .sample: "This is sample data, so there is nothing to open or change"
         case .refused(let reason): reason
         case .unsure: "GitHub's answer didn't arrive. Check whether it worked before trying again."
+        case .unreadable: "GitHub's answer couldn't be read"
+        case .busy: "GitHub is having trouble answering"
+        case .server(403): "GitHub doesn't let your login see this"
         case .server(404): "GitHub can't find this, or your login can't see it"
         case .server(410): "GitHub has already deleted this"
-        case .limited(let until): "GitHub's hourly limit is used up until \(until.formatted(date: .omitted, time: .shortened))"
-        case .server(let code): "GitHub answered with error \(code)"
+        // Rounded up to the next minute, so it never names one that is already here.
+        case .limited(let until): "GitHub's request limit is used up until \((until + 59).formatted(date: .omitted, time: .shortened))"
+        case .server(let code): code >= 500 ? "GitHub is having trouble (error \(code))" : "GitHub answered with error \(code)"
         }
     }
 
     /// Whether the same question may well be answered later.
     var mayPass: Bool {
         switch self {
-        case .offline, .limited: true
+        case .offline, .limited, .unreadable, .busy: true
         case .server(let code): code >= 500
         default: false
         }
@@ -60,6 +71,11 @@ enum GitHubCLI {
 }
 
 private struct Envelope<T: Decodable>: Decodable { let data: T? }
+/// GraphQL sends status 200 even when it has no answer, and says why in here.
+private struct Troubles: Decodable {
+    struct Trouble: Decodable { let type: String?, message: String? }
+    let errors: [Trouble]?
+}
 
 /// Talks to GitHub. It reads with GET requests and GraphQL queries, and writes only what `Change` lists.
 actor GitHubClient {
@@ -98,10 +114,24 @@ actor GitHubClient {
         var request = try await self.request("graphql")
         request.httpMethod = "POST"
         request.httpBody = try JSONSerialization.data(withJSONObject: ["query": text, "variables": variables])
-        let (data, _) = try await send(request)
-        let envelope: Envelope<T> = try Self.decode(data)
-        guard let value = envelope.data else { throw GitHubError.server(200) }
-        return value
+        let (data, response) = try await send(request)
+        // Part of an answer is fine: one repository that is gone shouldn't take the others with it.
+        if let envelope: Envelope<T> = try? Self.decode(data), let value = envelope.data { return value }
+        guard let trouble = (try? Self.decode(data) as Troubles)?.errors?.first else { throw GitHubError.unreadable }
+        if let limit = Self.limit(response, saying: trouble.message) { throw limit }
+        throw switch trouble.type {
+        case "NOT_FOUND": GitHubError.server(404)
+        case nil: GitHubError.busy
+        default: GitHubError.refused("GitHub said no: \(trouble.message ?? "no reason given")")
+        }
+    }
+    /// When GitHub wants no more questions for a while: the hourly limit, or too many at once.
+    private static func limit(_ response: HTTPURLResponse, saying message: String?) -> GitHubError? {
+        func header(_ name: String) -> Double? { response.value(forHTTPHeaderField: name).flatMap(Double.init) }
+        if let wait = header("Retry-After") { return .limited(.now + wait) }
+        if header("X-RateLimit-Remaining") == 0, let reset = header("X-RateLimit-Reset") { return .limited(Date(timeIntervalSince1970: reset)) }
+        // Without a time, GitHub asks for at least a minute.
+        return response.statusCode == 429 || message?.localizedCaseInsensitiveContains("rate limit") == true ? .limited(.now + 60) : nil
     }
 
     /// Sends a change once. It is never repeated by itself: a comment sent twice is two comments.
@@ -137,7 +167,7 @@ actor GitHubClient {
     func log(_ repo: String, job: Int) async throws -> String {
         let place = try await place("repos/\(repo)/actions/jobs/\(job)/logs")
         guard let (data, answer) = try? await plain.data(from: place) else { throw GitHubError.offline }
-        guard let code = (answer as? HTTPURLResponse)?.statusCode, code == 200 else { throw GitHubError.server((answer as? HTTPURLResponse)?.statusCode ?? 0) }
+        guard let code = (answer as? HTTPURLResponse)?.statusCode, code == 200 else { throw GitHubError(status: (answer as? HTTPURLResponse)?.statusCode) }
         // The end of a log is where things went wrong, so that is the part to keep of a huge one.
         return String(decoding: data.suffix(3_000_000), as: UTF8.self)
     }
@@ -159,7 +189,7 @@ actor GitHubClient {
         catch where Task.isCancelled { throw CancellationError() }
         catch { throw GitHubError.offline }
         defer { try? FileManager.default.removeItem(at: file) }
-        guard let code = (answer as? HTTPURLResponse)?.statusCode, code == 200 else { throw GitHubError.server((answer as? HTTPURLResponse)?.statusCode ?? 0) }
+        guard let code = (answer as? HTTPURLResponse)?.statusCode, code == 200 else { throw GitHubError(status: (answer as? HTTPURLResponse)?.statusCode) }
         // Marked as downloaded, as a browser does, so macOS checks a program in it before running it.
         var marked = file, values = URLResourceValues()
         values.quarantineProperties = [kLSQuarantineAgentNameKey as String: "Mergrove", kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
@@ -173,7 +203,7 @@ actor GitHubClient {
     private func place(_ path: String) async throws -> URL {
         let (_, response) = try await send(try await request(path))
         guard let place = response.value(forHTTPHeaderField: "Location").flatMap(URL.init), place.scheme == "https", let host = place.host(),
-              host.hasSuffix(".blob.core.windows.net") || host.hasSuffix(".githubusercontent.com") else { throw GitHubError.server(response.statusCode) }
+              host.hasSuffix(".blob.core.windows.net") || host.hasSuffix(".githubusercontent.com") else { throw GitHubError(status: response.statusCode) }
         return place
     }
 
@@ -204,13 +234,8 @@ actor GitHubClient {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             return try await send(request, again: false)
         case 403, 429:
-            func header(_ name: String) -> Double? { http.value(forHTTPHeaderField: name).flatMap(Double.init) }
-            if let wait = header("Retry-After") { throw GitHubError.limited(.now.addingTimeInterval(wait)) }
-            if header("X-RateLimit-Remaining") == 0, let reset = header("X-RateLimit-Reset") {
-                throw GitHubError.limited(Date(timeIntervalSince1970: reset))
-            }
-            throw GitHubError.server(http.statusCode)
-        default: throw GitHubError.server(http.statusCode)
+            throw Self.limit(http, saying: (try? Self.decode(data) as Troubles.Trouble)?.message) ?? GitHubError.server(http.statusCode)
+        default: throw GitHubError(status: http.statusCode)
         }
     }
 
@@ -218,7 +243,7 @@ actor GitHubClient {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(T.self, from: data)
+        do { return try decoder.decode(T.self, from: data) } catch { throw GitHubError.unreadable }
     }
 }
 

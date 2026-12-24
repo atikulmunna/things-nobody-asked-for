@@ -45,7 +45,7 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct DownloadTests {
         // Only GitHub's own storage is followed.
         FakeGitHub.route = nil; FakeGitHub.answer = (302, ""); FakeGitHub.place = "https://example.com/daily-report.zip"
         store.download(file, from: "a/b"); try await finish()
-        #expect(store.downloads.states[5] == .failed("GitHub answered with error 302") && !FileManager.default.fileExists(atPath: place.path))
+        #expect(store.downloads.states[5] == .failed("GitHub's answer couldn't be read") && !FileManager.default.fileExists(atPath: place.path))
     }
     @Test func aRunListsItsFiles() async throws {
         let times = #""created_at":"2026-12-23T20:38:30Z","updated_at":"2026-12-23T20:40:00Z""#

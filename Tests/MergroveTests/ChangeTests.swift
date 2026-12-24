@@ -10,6 +10,8 @@ final class FakeGitHub: URLProtocol, @unchecked Sendable {
     /// Decides by address and login, for tests that ask more than one thing.
     nonisolated(unsafe) static var route: ((_ line: String, _ body: String, _ login: String?) -> (code: Int, body: String)?)?
 
+    nonisolated(unsafe) static var headers: [String: String] = [:]
+
     /// Where a file is kept, for answers that only point there.
     nonisolated(unsafe) static var place: String?
 
@@ -26,7 +28,7 @@ final class FakeGitHub: URLProtocol, @unchecked Sendable {
         Self.sent.append(("\(request.httpMethod ?? "") \(request.url!.absoluteString)", String(decoding: body, as: UTF8.self), request.value(forHTTPHeaderField: "Authorization")))
         let last = Self.sent.last!
         guard let answer = Self.route.map({ $0(last.line, last.body, last.login) }) ?? Self.answer else { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return }
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: answer.code, httpVersion: nil, headerFields: answer.code == 302 ? Self.place.map { ["Location": $0] } : nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: answer.code, httpVersion: nil, headerFields: Self.headers.merging(answer.code == 302 ? Self.place.map { ["Location": $0] } ?? [:] : [:]) { $1 })!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(answer.body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }

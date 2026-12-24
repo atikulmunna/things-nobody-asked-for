@@ -152,7 +152,7 @@ struct BranchList: View {
         .task {
             if let known = store.kept["branches/\(repo)"] as? Branches { all = known }
             do { all = try await store.branches(repo) }
-            catch { if all == nil { problem = (error as? GitHubError)?.message ?? "GitHub's answer couldn't be read" } }
+            catch { if all == nil { problem = (error as? GitHubError ?? .unreadable).message } }
             marked = marked ?? current; focused = true
         }
         .task(id: search) {

@@ -112,9 +112,10 @@ final class Store {
 
     /// Why something on screen may be out of date. One lost answer isn't worth a word: the next one is seconds away.
     var problem: GitHubError? {
+        // The limit says when things will work again, so it goes first. Until then nothing is asked, so it won't fail twice.
+        if let limit = failures.values.first(where: { if case .limited = $0.error { true } else { false } }) { return limit.error }
         let found = failures.values.filter { !ready || $0.count > 1 || !$0.error.mayPass }.map(\.error)
-        // The hourly limit says when things will work again, so it goes first.
-        return found.first { if case .limited = $0 { true } else { false } } ?? found.first { $0 != .offline } ?? found.first
+        return found.first { $0 != .offline } ?? found.first
     }
     func failed(_ asker: Asker, _ error: GitHubError) { failures[asker] = (error, (failures[asker]?.count ?? 0) + 1) }
     func answered(_ asker: Asker) { if failures[asker] != nil { failures[asker] = nil } }
@@ -257,7 +258,7 @@ final class Store {
                 NSApplication.shared.activate()
             } catch {
                 guard !Task.isCancelled else { return }
-                signingIn = .failed((error as? GitHubError)?.message ?? "GitHub's answer couldn't be read")
+                signingIn = .failed((error as? GitHubError ?? .unreadable).message)
             }
         }
     }
@@ -411,11 +412,13 @@ final class Store {
     func commit(_ repo: String, _ sha: String) async throws -> API.FullCommit { try await github().get("repos/\(repo)/commits/\(Self.escape(sha))") }
     func pulls(_ repo: String, open: Bool) async throws -> [ThreadSummary] {
         let answer: API.Pulls = try await github().query(API.pulls, parts(repo).merging(["s": open ? ["OPEN"] : ["MERGED", "CLOSED"]]) { $1 })
-        return answer.repository?.pullRequests.nodes.map(\.model) ?? []
+        guard let found = answer.repository else { throw GitHubError.server(404) }
+        return found.pullRequests.nodes.map(\.model)
     }
     func issues(_ repo: String, open: Bool) async throws -> [ThreadSummary] {
         let answer: API.Issues = try await github().query(API.issues, parts(repo).merging(["s": [open ? "OPEN" : "CLOSED"]]) { $1 })
-        return answer.repository?.issues.nodes.map(\.model) ?? []
+        guard let found = answer.repository else { throw GitHubError.server(404) }
+        return found.issues.nodes.map(\.model)
     }
     func runs(_ repo: String) async throws -> [Run] {
         let answer: API.Runs = try await github().get("repos/\(repo)/actions/runs?per_page=40")
@@ -511,7 +514,7 @@ final class Store {
             if case .limited(let until) = error { pausedUntil = until }
         }
         catch is CancellationError {}
-        catch { failed(asker, .server(200)) }
+        catch { failed(asker, .unreadable) }
         return false
     }
     /// How old a list may get before it is asked for again. Sooner when the last try failed.

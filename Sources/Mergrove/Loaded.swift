@@ -66,13 +66,13 @@ struct Loaded<Value: Sendable, Content: View>: View {
             } catch _ where Task.isCancelled { return }
             catch is CancellationError { return }
             catch {
-                let known = error as? GitHubError
+                let error = error as? GitHubError ?? .unreadable
                 failures += 1
                 if shown != key {
-                    problem = known?.message ?? "GitHub's answer couldn't be read"
-                    canRetry = known?.mayPass ?? true
-                } else if let known { store.failed(.page(me), known) }
-                guard let pause = known?.pause(after: failures) else { return }
+                    problem = error.message
+                    canRetry = error.mayPass
+                } else { store.failed(.page(me), error) }
+                guard let pause = error.pause(after: failures) else { return }
                 wait = pause
             }
             do { try await Task.sleep(for: .seconds(wait * store.pace)) } catch { return }
