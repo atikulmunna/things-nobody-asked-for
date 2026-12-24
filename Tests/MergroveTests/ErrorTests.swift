@@ -50,10 +50,10 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ErrorTests {
     }
     @Test func whatIsMissing() async {
         let gone = #"{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","path":["repository"],"message":"Could not resolve to a Repository with the name 'a/b'."}]}"#
-        #expect(await error(gone) { _ = try await store.thread("a/b", 1) } == .server(404))
+        #expect(await error(gone) { _ = try await store.github().thread("a/b", 1) } == .server(404))
         // These said there were no pull requests and issues.
-        #expect(await error(gone) { _ = try await store.pulls("a/b", open: true) } == .server(404))
-        #expect(await error(gone) { _ = try await store.issues("a/b", open: true) } == .server(404))
+        #expect(await error(gone) { _ = try await store.github().pulls("a/b", open: true) } == .server(404))
+        #expect(await error(gone) { _ = try await store.github().issues("a/b", open: true) } == .server(404))
         #expect(await error(#"{"data":null,"errors":[{"type":"NOT_FOUND","message":"No"}]}"#, ask) == .server(404))
         #expect(await error(#"{"data":null,"errors":[{"type":"FORBIDDEN","message":"Protected by SAML"}]}"#, ask) == .refused("GitHub said no: Protected by SAML"))
     }

@@ -159,7 +159,7 @@ struct BranchList: View {
             marked = search.isEmpty ? current : rows.first?.name
             guard let all, !all.isComplete, !search.isEmpty else { answer = nil; return }
             try? await Task.sleep(for: .seconds(0.25))
-            guard !Task.isCancelled, let found = try? await store.branches(repo, search: search), !Task.isCancelled else { return }
+            guard !Task.isCancelled, let found = try? await store.github().branches(repo, search: search), !Task.isCancelled else { return }
             answer = found; marked = found.found.first?.name
         }
     }

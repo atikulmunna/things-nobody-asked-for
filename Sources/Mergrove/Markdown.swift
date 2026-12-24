@@ -125,7 +125,7 @@ enum Markdown {
             url = plain; size = CGSize(width: Double(wanted.output.1) ?? 0, height: Double(wanted.output.2) ?? 0)
             link = wanted.output.3.flatMap { String($0).removingPercentEncoding }.flatMap { URL(string: $0) }
         }
-        return (url.host() == nil ? URL(string: Store.escape(resolve(url, folder))) ?? url : url, size, link)
+        return (url.host() == nil ? URL(string: GitHubClient.escape(resolve(url, folder))) ?? url : url, size, link)
     }
 
     /// "#12" in prose points at an issue or pull request in the same repository.
@@ -150,7 +150,7 @@ enum Markdown {
     private static func target(_ link: URL?, _ repo: String, _ folder: String, _ ref: String) -> URL? {
         guard let link, link.scheme == nil else { return link }
         let path = resolve(link, folder)
-        return path.isEmpty ? nil : URL(string: "https://github.com/\(repo)/blob/\(Store.escape(ref))/\(Store.escape(path))")
+        return path.isEmpty ? nil : URL(string: "https://github.com/\(repo)/blob/\(GitHubClient.escape(ref))/\(GitHubClient.escape(path))")
     }
 
     /// "../a.md" seen from "docs/guide" to "docs/a.md".
@@ -416,7 +416,7 @@ struct RemoteImage: View {
         }
         .task(id: allowed) {
             guard trusted || allowed, image == nil else { return }
-            let data = url.host() == nil ? await store.repoFile(repo, url.path(percentEncoded: false), ref: ref) : await Pictures.shared.data(url)
+            let data = url.host() == nil ? try? await store.github().file(repo, url.path(percentEncoded: false), ref: ref) : await Pictures.shared.data(url)
             if let made = data.flatMap(NSImage.init(data:)) { withAnimation { image = made } } else { failed = true }
         }
     }

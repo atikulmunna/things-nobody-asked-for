@@ -47,21 +47,21 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct BranchTests {
     @Test func bigRepositoriesAreSearchedOnGitHub() async throws {
         let some = try await store.branches("a/big")
         #expect(!some.isComplete && some.total == 900)
-        _ = try await store.branches("a/big", search: "rel")
+        _ = try await store.github().branches("a/big", search: "rel")
         #expect(FakeGitHub.sent.last?.body.contains(#""q":"rel""#) == true)
     }
     @Test func linksFindWhereTheBranchEnds() async throws {
-        #expect(try await store.place("a/b", "x/docs/a.md", ref: "feature") == ("feature/x", "docs/a.md"))
-        #expect(try await store.place("a/b", "x", ref: "feature") == ("feature/x", ""))
-        #expect(try await store.place("a/b", "docs/a.md", ref: "newest") == ("newest", "docs/a.md"))
+        #expect(try await store.github().place("a/b", "x/docs/a.md", ref: "feature", main: "main") == ("feature/x", "docs/a.md"))
+        #expect(try await store.github().place("a/b", "x", ref: "feature", main: "main") == ("feature/x", ""))
+        #expect(try await store.github().place("a/b", "docs/a.md", ref: "newest", main: "main") == ("newest", "docs/a.md"))
         let asked = FakeGitHub.sent.count
-        #expect(try await store.place("a/b", "docs/a.md", ref: "HEAD") == ("HEAD", "docs/a.md"))
-        #expect(try await store.place("a/b", "a.md", ref: String(repeating: "a1", count: 20)).path == "a.md")
+        #expect(try await store.github().place("a/b", "docs/a.md", ref: "HEAD", main: "main") == ("HEAD", "docs/a.md"))
+        #expect(try await store.github().place("a/b", "a.md", ref: String(repeating: "a1", count: 20), main: "main").path == "a.md")
         #expect(FakeGitHub.sent.count == asked)
     }
     @Test func aBranchHasItsOwnReadme() async throws {
-        #expect(try await store.readme("a/b", ref: "feature/x") == "# From the branch")
-        await #expect(throws: GitHubError.refused("There is no readme here. The files are under Code.")) { try await store.readme("a/b", ref: "bare") }
+        #expect(try await store.github().readme("a/b", ref: "feature/x") == "# From the branch")
+        await #expect(throws: GitHubError.refused("There is no readme here. The files are under Code.")) { try await store.github().readme("a/b", ref: "bare") }
     }
     @Test func theOpenPageFollowsItsTabsAndBranches() {
         store.open(.repo("a/b")); store.moved(to: .repo("a/b", .code, ref: "feature/x"))

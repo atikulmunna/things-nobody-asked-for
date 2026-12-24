@@ -28,7 +28,7 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct AlertTests {
     func look(_ runs: String...) async throws {
         let list = runs.joined(separator: ",")
         FakeGitHub.route = { line, _, _ in line.contains("/jobs") ? (200, #"{"jobs":[]}"#) : (200, #"{"workflow_runs":[\#(list)]}"#) }
-        try await store.checkRuns("a/b")
+        try await store.watcher.checkRuns("a/b")
         // The alert goes out on its own, so that a slow answer from macOS holds nothing up.
         try await Task.sleep(for: .milliseconds(30))
     }

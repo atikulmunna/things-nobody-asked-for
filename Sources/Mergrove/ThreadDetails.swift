@@ -237,7 +237,7 @@ struct CommitPage: View {
     let repo: String, sha: String
 
     var body: some View {
-        Loaded("commit/\(repo)/\(sha)") { try await store.commit(repo, sha) } content: { commit in
+        Loaded("commit/\(repo)/\(sha)") { try await store.github().commit(repo, sha) } content: { commit in
             let parts = commit.commit.message.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             let files = (commit.files ?? []).map(\.model), more = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
             VStack(alignment: .leading, spacing: 0) {

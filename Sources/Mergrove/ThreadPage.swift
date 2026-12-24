@@ -13,7 +13,7 @@ struct ThreadPage: View {
     var body: some View {
         // Read here as well: a change while the page is loading would otherwise never reach the closures below.
         let _ = (part, wide)
-        Loaded("thread/\(repo)/\(number)", amount: comments, every: { $0.checks.contains { $0.phase.isActive } ? 15 : $0.isOpen && $0.canMerge && $0.mergeStatus == "UNKNOWN" ? 4 : nil }) { try await store.thread(repo, number, comments: comments > 0 ? comments : store.known("thread/\(repo)/\(number)")) } content: { thread in
+        Loaded("thread/\(repo)/\(number)", amount: comments, every: { $0.checks.contains { $0.phase.isActive } ? 15 : $0.isOpen && $0.canMerge && $0.mergeStatus == "UNKNOWN" ? 4 : nil }) { try await store.github().thread(repo, number, comments: comments > 0 ? comments : store.known("thread/\(repo)/\(number)")) } content: { thread in
             VStack(alignment: .leading, spacing: 0) {
                 header(thread).padding(.horizontal, 30).padding(.top, 16).padding(.bottom, 14).frame(maxWidth: wide ? 1080 : 960, alignment: .leading).frame(maxWidth: .infinity)
                 Line()
@@ -22,7 +22,7 @@ struct ThreadPage: View {
                 case .talk: conversation(thread)
                 case .commits: CommitList(thread: thread)
                 case .changes:
-                    Loaded("files/\(repo)/\(number)") { try await store.files(repo, number) } content: { ChangesView(files: $0, total: thread.files) }
+                    Loaded("files/\(repo)/\(number)") { try await store.github().files(repo, number) } content: { ChangesView(files: $0, total: thread.files) }
                 case .checks: checks(thread)
                 }
                 }

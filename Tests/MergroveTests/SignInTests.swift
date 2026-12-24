@@ -112,14 +112,14 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct SignInTests {
         func until(_ done: () -> Bool) async throws { for _ in 0..<60 where !done() { try await Task.sleep(for: .seconds(0.1)) }; #expect(done()) }
 
         var work = Task { await store.start() }
-        try await until { store.needsSignIn }
-        #expect(store.canSignIn && !store.ready)
-        store.signIn()
-        try await until { store.signingIn == .waiting(GitHubSignIn.Code(deviceCode: "device", userCode: "ABCD-1234", expiresIn: 60, interval: 1)) }
-        try await until { store.access == .own }
+        try await until { store.account.needsSignIn }
+        #expect(store.account.canSignIn && !store.ready)
+        store.account.signIn()
+        try await until { store.account.signingIn == .waiting(GitHubSignIn.Code(deviceCode: "device", userCode: "ABCD-1234", expiresIn: 60, interval: 1)) }
+        try await until { store.account.access == .own }
         work.cancel(); work = Task { await store.start() }
         try await until { store.ready }
-        #expect(store.account == "someone" && store.signingIn == nil && !store.needsSignIn)
+        #expect(store.account.name == "someone" && store.account.signingIn == nil && !store.account.needsSignIn)
         #expect(store.pinned.isEmpty && defaults.string(forKey: "account") == "someone")
         #expect(defaults.stringArray(forKey: "pins of other") == ["other/repo"])
         #expect(keychain.load()?.token == "mine")
@@ -133,8 +133,8 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct SignInTests {
         store.drafts["a/b#1"] = "Unsent"
         store.signOut()
         work.cancel(); work = Task { await store.start() }
-        try await until { store.needsSignIn && keychain.load() == nil }
-        #expect(!store.ready && store.drafts.isEmpty && store.account == nil && store.access == Store.Access.none)
+        try await until { store.account.needsSignIn && keychain.load() == nil }
+        #expect(!store.ready && store.drafts.isEmpty && store.account.name == nil && store.account.access == Account.Access.none)
         work.cancel()
     }
 } }

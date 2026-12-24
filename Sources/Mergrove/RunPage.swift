@@ -9,7 +9,7 @@ struct RunPage: View {
     @State private var problem: String?
 
     var body: some View {
-        Loaded("run/\(repo)/\(id)", every: { $0.phase.isActive ? 5 : nil }) { try await store.run(repo, id) } content: { run in
+        Loaded("run/\(repo)/\(id)", every: { $0.phase.isActive ? 5 : nil }) { try await store.github().run(repo, id) } content: { run in
             let job = run.jobs.first { $0.id == picked } ?? run.jobs.first { $0.phase == .failed } ?? run.jobs.first { $0.phase == .running } ?? run.jobs.first
             VStack(alignment: .leading, spacing: 0) {
                 header(run, job).padding(.horizontal, 30).padding(.top, 16).padding(.bottom, 16)
@@ -103,7 +103,7 @@ struct RunPage: View {
         if job.phase.isActive { Empty(text: "GitHub shares a job's log once the job has finished") }
         else if job.phase == .skipped { Empty(text: "This job was skipped") }
         else {
-            Loaded("log/\(repo)/\(job.id)") { try await store.log(repo, job: job.id) } content: { TextPane(lines: $0, findError: job.phase == .failed) }
+            Loaded("log/\(repo)/\(job.id)") { try await store.github().logLines(repo, job: job.id) } content: { TextPane(lines: $0, findError: job.phase == .failed) }
         }
     }
 }
@@ -112,7 +112,7 @@ struct ReleasePage: View {
     @Environment(Store.self) private var store
     let repo: String, id: Int
     var body: some View {
-        Loaded("release/\(repo)/\(id)") { try await store.release(repo, id) } content: { release in
+        Loaded("release/\(repo)/\(id)") { try await store.github().release(repo, id) } content: { release in
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(release.name.flatMap { $0.isEmpty ? nil : $0 } ?? release.tagName).font(.pageTitle).foregroundStyle(Palette.mist)

@@ -16,7 +16,7 @@ struct MergroveApp: App {
 
     var body: some Scene {
         Window("Mergrove", id: "main") {
-            MainView().environment(store).task(id: store.session) { await store.start() }
+            MainView().environment(store).task(id: store.account.session) { await store.start() }
                 .frame(minWidth: 860, minHeight: 520)
                 .preferredColorScheme(.dark)
                 .tint(Palette.blue)
@@ -25,7 +25,7 @@ struct MergroveApp: App {
         .commands {
             CommandGroup(after: .appSettings) {
                 Toggle("Tell Me When Runs Finish", isOn: Binding(get: { store.alerts.on }, set: { on in Task { await store.tellMe(on) } })).disabled(store.demo)
-                Button(store.account.map { "Sign Out of \($0)…" } ?? "Sign Out…") { store.asksToSignOut = true }.disabled(!store.ready || store.demo)
+                Button(store.account.name.map { "Sign Out of \($0)…" } ?? "Sign Out…") { store.asksToSignOut = true }.disabled(!store.ready || store.demo)
             }
             CommandGroup(before: .sidebar) {
                 ForEach(Array(Page.allCases.enumerated()), id: \.element) { i, page in
@@ -79,7 +79,7 @@ struct MainView: View {
         NavigationStack {
             Group {
                 if store.ready { pages }
-                else if store.needsSignIn { WelcomePage() }
+                else if store.account.needsSignIn { WelcomePage() }
                 else if let problem = store.problem {
                     ContentUnavailableView("Not connected", systemImage: "link", description: Text(problem.message)).textSelection(.enabled)
                 } else { ProgressView().controlSize(.small) }
@@ -93,7 +93,7 @@ struct MainView: View {
                         Button("Back", systemImage: "chevron.left") { store.back() }.help("Back")
                     }
                 }
-                if store.ready || !store.needsSignIn {
+                if store.ready || !store.account.needsSignIn {
                     ToolbarItem(placement: .principal) {
                         Picker("Page", selection: Binding(get: { store.page }, set: { store.show($0) })) {
                             ForEach(Page.allCases, id: \.self) { Text(title($0)).tag($0) }
@@ -122,7 +122,7 @@ struct MainView: View {
             Button("Sign Out") { store.signOut() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(store.access == .own ? "Mergrove forgets your login. To take away its access as well, remove Mergrove under Applications in your GitHub settings."
+            Text(store.account.access == .own ? "Mergrove forgets your login. To take away its access as well, remove Mergrove under Applications in your GitHub settings."
                  : "Mergrove stops using the login of GitHub's command line tool. The tool itself stays signed in.")
         }
         // Links to things the app can show open here; the rest go to the browser.

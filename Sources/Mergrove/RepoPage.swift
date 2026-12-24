@@ -65,18 +65,18 @@ struct RepoPage: View {
     @ViewBuilder private var content: some View {
         switch tab {
         case .readme:
-            Loaded("readme/\(id)/\(ref)") { try await store.readme(id, ref: ref) } content: { text in
+            Loaded("readme/\(id)/\(ref)") { try await store.github().readme(id, ref: ref) } content: { text in
                 page { MarkdownView(source: text, repo: id, ref: ref, breaks: false, skipTitle: repo.name).frame(maxWidth: .infinity, alignment: .leading) }.id(ref)
             }
         case .pulls:
             let key = "pulls/\(id)/\(open)"
-            Loaded(key, amount: rows[key] ?? 0) { try await store.pulls(id, open: open, count: rows[key] ?? store.known(key)) } content: { list($0, key, "pull requests") }
+            Loaded(key, amount: rows[key] ?? 0) { try await store.github().pulls(id, open: open, count: rows[key] ?? store.known(key)) } content: { list($0, key, "pull requests") }
         case .issues:
             let key = "issues/\(id)/\(open)"
-            Loaded(key, amount: rows[key] ?? 0) { try await store.issues(id, open: open, count: rows[key] ?? store.known(key)) } content: { list($0, key, "issues") }
+            Loaded(key, amount: rows[key] ?? 0) { try await store.github().issues(id, open: open, count: rows[key] ?? store.known(key)) } content: { list($0, key, "issues") }
         case .runs:
             let key = "runs/\(id)"
-            Loaded(key, amount: rows[key] ?? 0, every: { $0.items.contains { $0.phase.isActive } ? 8 : 30 }) { try await store.runs(id, count: rows[key] ?? store.known(key)) } content: { runs in
+            Loaded(key, amount: rows[key] ?? 0, every: { $0.items.contains { $0.phase.isActive } ? 8 : 30 }) { try await store.github().runs(id, count: rows[key] ?? store.known(key)) } content: { runs in
                 page(inset: 18) {
                     LazyVStack(spacing: 1) {
                         ForEach(runs.items) { RunRow(repo: id, run: $0) }
@@ -126,7 +126,7 @@ struct FilePage: View {
     @Environment(Store.self) private var store
     let repo: String, path: String, ref: String
     var body: some View {
-        Loaded("place/\(repo)/\(ref)/\(path)") { try await store.place(repo, path, ref: ref) } content: { place in
+        Loaded("place/\(repo)/\(ref)/\(path)") { try await store.github().place(repo, path, ref: ref, main: store.repos[repo]?.defaultBranch) } content: { place in
             if place.path.isEmpty { RepoPage(id: repo, tab: .readme, ref: place.ref) } else { FileView(repo: repo, path: place.path, ref: place.ref) }
         }
     }
@@ -164,7 +164,7 @@ struct CodeBrowser: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Loaded("folder/\(repo)/\(ref)/\(folder)") { try await store.folder(repo, folder, ref: ref) } content: { entries in
+            Loaded("folder/\(repo)/\(ref)/\(folder)") { try await store.github().folder(repo, folder, ref: ref) } content: { entries in
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         if !folder.isEmpty {
@@ -189,7 +189,7 @@ struct CodeBrowser: View {
             Line(vertical: true)
             Group {
                 if let file {
-                    Loaded("file/\(repo)/\(ref)/\(file)") { try await store.code(repo, file, ref: ref) } content: { viewer(file, $0) }
+                    Loaded("file/\(repo)/\(ref)/\(file)") { try await store.github().code(repo, file, ref: ref) } content: { viewer(file, $0) }
                 } else { Empty(text: "Pick a file") }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

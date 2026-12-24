@@ -84,6 +84,7 @@ actor GitHubClient {
     /// For job logs and files, which GitHub keeps on another host. Never carries the login.
     private let plain: URLSession
     private var cache: [String: (etag: String, body: Data)] = [:]
+    private var typical: [Int: TimeInterval] = [:]
 
     init(token: String, config: URLSessionConfiguration = .ephemeral) { self.init(Logins(Login(token: token), source: .fixed), config: config) }
     init(_ logins: Logins, config: URLSessionConfiguration = .ephemeral) {
@@ -124,6 +125,14 @@ actor GitHubClient {
         case nil: GitHubError.busy
         default: GitHubError.refused("GitHub said no: \(trouble.message ?? "no reason given")")
         }
+    }
+    /// How long a workflow usually takes when it passes.
+    func usualLength(_ id: String, _ workflow: Int) async -> TimeInterval? {
+        if let known = typical[workflow] { return known }
+        let answer: API.Runs? = try? await get("repos/\(id)/actions/workflows/\(workflow)/runs?status=success&per_page=10")
+        let length = answer.flatMap { API.median($0.workflowRuns.map(\.length)) }
+        typical[workflow] = length
+        return length
     }
     /// When GitHub wants no more questions for a while: the hourly limit, or too many at once.
     private static func limit(_ response: HTTPURLResponse, saying message: String?) -> GitHubError? {

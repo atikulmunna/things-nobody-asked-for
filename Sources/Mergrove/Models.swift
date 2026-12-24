@@ -290,12 +290,12 @@ enum Route: Hashable, Sendable {
     var web: URL {
         let path = switch self {
         case .repo(let repo, let tab, let ref):
-            repo + (tab == .pulls ? "/pulls" : tab == .issues ? "/issues" : tab == .runs ? "/actions" : ref == "HEAD" ? "" : "/tree/\(Store.escape(ref))")
+            repo + (tab == .pulls ? "/pulls" : tab == .issues ? "/issues" : tab == .runs ? "/actions" : ref == "HEAD" ? "" : "/tree/\(GitHubClient.escape(ref))")
         case .thread(let repo, let number, _): "\(repo)/issues/\(number)"
         case .run(let repo, let id): "\(repo)/actions/runs/\(id)"
         case .commit(let repo, let sha): "\(repo)/commit/\(sha)"
         case .release(let repo, _): "\(repo)/releases"
-        case .file(let repo, let path, let ref): "\(repo)/blob/\(Store.escape(ref))/\(Store.escape(path))"
+        case .file(let repo, let path, let ref): "\(repo)/blob/\(GitHubClient.escape(ref))/\(GitHubClient.escape(path))"
         }
         return URL(string: "https://github.com/\(path)") ?? URL(string: "https://github.com")!
     }
@@ -374,4 +374,9 @@ enum LogText {
             return Line(text: String(text), isError: false, isHeading: false)
         }
     }
+}
+
+extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
+    func trimmingSuffix(_ end: String) -> String { hasSuffix(end) ? String(dropLast(end.count)) : self }
 }

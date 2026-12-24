@@ -40,11 +40,11 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ListTests {
 
     @Test func pullRequestsAndIssues() async throws {
         FakeGitHub.route = { _, body, _ in Self.list(body.contains("PullRequestState") ? "pullRequests" : "issues", body) }
-        let start = try await store.pulls("a/b", open: true)
+        let start = try await store.github().pulls("a/b", open: true)
         #expect(start.items.map(\.number) == [1, 2] && start.total == 3 && start.hasMore && FakeGitHub.sent.count == 1)
-        let whole = try await store.pulls("a/b", open: true, count: 3)
+        let whole = try await store.github().pulls("a/b", open: true, count: 3)
         #expect(whole.items.map(\.number) == [1, 2, 3] && !whole.hasMore && FakeGitHub.sent.count == 3)
-        let issues = try await store.issues("a/b", open: false, count: 52)
+        let issues = try await store.github().issues("a/b", open: false, count: 52)
         #expect(issues.items.map(\.number) == [1, 2, 3] && !issues.hasMore)
     }
     @Test func showMoreStaysAfterARefresh() async throws {
@@ -79,11 +79,11 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ListTests {
     }
     @Test func runsAndJobs() async throws {
         FakeGitHub.route = { line, _, _ in Self.actions(line) }
-        let start = try await store.runs("a/b"), whole = try await store.runs("a/b", count: 80)
+        let start = try await store.github().runs("a/b"), whole = try await store.github().runs("a/b", count: 80)
         #expect(start.count == 40 && start.hasMore && start.total == 45)
         #expect(whole.count == 45 && !whole.hasMore)
         // The job that failed is the last of 130.
-        let run = try await store.run("a/b", 7)
+        let run = try await store.github().run("a/b", 7)
         #expect(run.jobs.count == 130 && run.culprit == "Job 130")
     }
 
@@ -108,16 +108,16 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ListTests {
     }
     @Test func aLongConversation() async throws {
         FakeGitHub.route = { _, body, _ in Self.long(body) }
-        let start = try await store.thread("a/b", 12)
+        let start = try await store.github().thread("a/b", 12)
         #expect(start.shownComments == 100 && start.commentCount == 150 && start.hasEarlierComments)
         #expect(start.hidden == "Only the newest 1 of 90 discussions about code and 0 other events are shown")
         #expect(start.remarks.first?.hiddenReplies == 22)
-        let whole = try await store.thread("a/b", 12, comments: 200)
+        let whole = try await store.github().thread("a/b", 12, comments: 200)
         #expect(whole.shownComments == 150 && !whole.hasEarlierComments && whole.remarks.contains { $0.body == "Comment 1" })
     }
     @Test func aMergeCountsEveryCheck() async throws {
         FakeGitHub.route = { _, body, _ in Self.long(body) }
-        let thread = try await store.thread("a/b", 12)
+        let thread = try await store.github().thread("a/b", 12)
         #expect(thread.checks.count == 81 && thread.checks.first?.phase == .failed)
         let window = show(ThreadActions(thread: thread), height: 200); defer { window.close() }
         try await Task.sleep(for: .seconds(0.4))

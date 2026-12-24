@@ -57,9 +57,9 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct DownloadTests {
             line.contains("/jobs") ? (200, #"{"jobs":[]}"#) : line.contains("/artifacts") ? (files == "" ? 500 : 200, files)
                 : (200, #"{"id":9,"workflow_id":1,"run_number":4,"name":"Daily","status":"completed","conclusion":"success",\#(times)}"#)
         }
-        #expect(try await store.run("a/b", 9).artifacts == [Artifact(id: 3, name: "build", size: 6660, expired: true), Artifact(id: 2, name: "report", size: 6660, expired: false)])
+        #expect(try await store.github().run("a/b", 9).artifacts == [Artifact(id: 3, name: "build", size: 6660, expired: true), Artifact(id: 2, name: "report", size: 6660, expired: false)])
         files = ""
-        #expect(try await store.run("a/b", 9).artifacts == [])
+        #expect(try await store.github().run("a/b", 9).artifacts == [])
     }
     @Test func namesFromLinks() throws {
         func name(_ value: String) -> String? { GitHubClient.fileName(URL(string: "https://x.blob.core.windows.net/a?rscd=\(value.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)")!) }
