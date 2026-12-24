@@ -53,7 +53,10 @@ struct HomePage: View {
                 }
                 Line()
                 let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 37)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
-                layout { work; if !wide { Line() }; unread }.overlay { if wide { Line(vertical: true).padding(.top, -24) } }
+                layout { work; if !wide { Line() }; unread }.overlay { if wide { Line(vertical: true).padding(.vertical, -24) } }
+                Loaded("year", every: { _ in 1800 }, quiet: true) { try await store.github().year() } content: { year in
+                    if year.total > 0 { VStack(alignment: .leading, spacing: 24) { Line(); YearView(year: year) } }
+                }
             }
             .onGeometryChange(for: Bool.self) { $0.size.width > 880 } action: { wide = $0 }
             .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 30)
@@ -77,8 +80,9 @@ struct HomePage: View {
             section("Your pull requests") {
                 if store.mine.items.isEmpty { note(store.listsLoaded ? "None open" : "Loading") } else { rows(store.mine, \.mine) }
             }
+            if store.listsLoaded, wide, spare <= 0 { activity(rows: min(5, max(3, -spare))) }
             // With nothing of yours open, the places you were last are the likeliest next stop.
-            if store.listsLoaded, store.mine.items.isEmpty, !store.recent.isEmpty {
+            if showsRecent {
                 Line()
                 section("Recently pushed") { ForEach(store.recent) { RepoRow(repo: $0, amongOthers: true) } }
             }
@@ -94,7 +98,24 @@ struct HomePage: View {
         }
     }
 
+    private var showsRecent: Bool { store.listsLoaded && store.mine.items.isEmpty && !store.recent.isEmpty }
+    /// How many rows longer your work is than the unread ones beside it. What you did lately goes below the shorter of the two,
+    /// and last when everything is in one column.
+    private var spare: Int { store.waiting.count + store.mine.count + (showsRecent ? store.recent.count : 0) - min(store.unread.count, 6) }
+    private func activity(rows: Int) -> some View {
+        Loaded("activity", every: { _ in 300 }, quiet: true) { try await store.github().activity() } content: { deeds in
+            if !deeds.isEmpty { VStack(alignment: .leading, spacing: 20) { Line(); section("Latest activity") { ForEach(deeds.prefix(rows)) { DeedRow(deed: $0) } } } }
+        }
+    }
+
     private var unread: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            unreadOnes
+            if store.listsLoaded, !wide || spare > 0 { activity(rows: wide ? min(8, max(3, spare + 1)) : 5) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private var unreadOnes: some View {
         section("Unread") {
             if store.unread.isEmpty { note(store.listsLoaded ? "All caught up" : "Loading") }
             let unread = store.unread
@@ -108,7 +129,6 @@ struct HomePage: View {
             }
             if unread.count > 6 { EndRow(title: "Show all", shown: "6 of \(unread.count)\(store.inboxIsFull ? "+" : "")", symbol: "chevron.right") { store.show(.inbox) } }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {

@@ -28,6 +28,8 @@ enum Palette {
     /// Behind the lines of a diff.
     static let added = Color(hex: 0x0F2A17)
     static let removed = Color(hex: 0x38161A)
+    /// A day of the year on Home, from nothing to one of your busiest.
+    static let shades = [Color(hex: 0x1F1F1F), Color(hex: 0x16401F), Color(hex: 0x1F6B31), Color(hex: 0x2C9945), green]
 }
 
 extension Color {

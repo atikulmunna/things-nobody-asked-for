@@ -193,6 +193,30 @@ enum DemoFeed {
     static func mine(_ now: Date) -> [ThreadSummary] {
         threads.filter { $0.isPullRequest && $0.author == you && ($0.state == .open || $0.state == .draft) }.sorted { $0.age < $1.age }.map { $0.summary(now) }
     }
+    static func deeds(_ now: Date) -> [Deed] {
+        func deed(_ kind: Deed.Kind, _ text: String, _ repo: String, ago: Double, _ route: Route? = nil) -> Deed { Deed(id: text + repo, kind: kind, text: text, repo: repo, date: now - ago, route: route ?? .repo(repo)) }
+        // What you did to your own pull requests and issues follows from the lists.
+        let own = threads.filter { $0.author == you }.map { t in
+            let done = t.state == .merged ? "Merged" : t.state == .closed ? "Closed" : "Opened"
+            return deed(t.state == .merged ? .merge : t.isPullRequest ? .pull : .issue, "\(done) \(t.title)", t.repo, ago: t.state == .open || t.state == .draft ? t.opened : t.opened / 2, .thread(t.repo, t.number))
+        }
+        return (own + [deed(.push, "Pushed to main and night-sky", "robin-halvard/harbor-cam", ago: 2_300), deed(.push, "Pushed to main", "robin-halvard/dotfiles", ago: 3 * 86_400),
+                       deed(.release, "Published Atlas 3.4", "northwind/atlas-api", ago: 90_000, .release("northwind/atlas-api", 34))]).sorted { $0.date > $1.date }
+    }
+    /// Quiet in the summer and at weekends, and the same every time.
+    static func year(_ now: Date) -> Year {
+        let calendar = Calendar(identifier: .gregorian), today = calendar.startOfDay(for: now) + 43_200, start = -(364 + calendar.component(.weekday, from: today) - 1)
+        var weeks: [[Year.Day]] = []
+        for i in start...0 {
+            guard let date = calendar.date(byAdding: .day, value: i, to: today) else { continue }
+            let weekday = calendar.component(.weekday, from: date) - 1, chance = (i &* i &* 31 &+ i &* 17) & 0x3FF, away = (-190 ... -172).contains(i)
+            let count = away || chance % 5 == 0 ? 0 : weekday == 0 || weekday == 6 ? max(0, chance % 9 - 5) : chance % 12 + (chance > 880 ? 14 : 0)
+            if weekday == 0 || weeks.isEmpty { weeks.append([]) }
+            weeks[weeks.count - 1].append(Year.Day(date: date, weekday: weekday, count: count, level: count == 0 ? 0 : count < 5 ? 1 : count < 9 ? 2 : count < 14 ? 3 : 4))
+        }
+        return Year(weeks: weeks, places: [("northwind/storefront", 312, false), ("northwind/ledger", 247, true), ("robin-halvard/tidepool", 188, false), ("northwind/atlas-api", 141, false), ("robin-halvard/harbor-cam", 64, false)]
+            .map { Year.Place(repo: $0.0, isPrivate: $0.2, commits: $0.1) })
+    }
     static func inbox(_ now: Date) -> [InboxItem] {
         func item(_ repo: String, _ number: Int, _ reason: String, ago: Double) -> InboxItem {
             let found = thread(repo, number)

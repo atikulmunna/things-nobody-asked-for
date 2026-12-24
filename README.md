@@ -30,6 +30,8 @@ written in Swift and SwiftUI, dark and quiet, with color only where it tells you
 ## What it does
 
 - **Home**: your pinned repositories, what waits for your review, your open pull requests and unread notifications.
+  Below them are the last things you did and your year: the contribution graph, your busiest days of the week and the
+  repositories with most of your commits. Point at a day to see its number.
 - **Inbox**: notifications grouped by repository, with a reader beside the list.
 - **Repositories** and **Shared**: your own repositories, and other people's that you have access to. The mark
   in front of a name says whose it is: a dot for yours, a ring for shared with you, a fork for a copy of yours.

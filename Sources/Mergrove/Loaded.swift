@@ -15,6 +15,8 @@ struct Loaded<Value: Sendable, Content: View>: View {
     var amount = 0
     /// Seconds until asking again, for things that change while you watch. Nil asks once.
     var every: ((Value) -> Double?)?
+    /// For an extra among other things: it takes no room until there is an answer.
+    var quiet = false
     let load: () async throws -> Value
     @ViewBuilder let content: (Value) -> Content
     @State private var value: Value?
@@ -26,13 +28,14 @@ struct Loaded<Value: Sendable, Content: View>: View {
     @State private var tries = 0
     @State private var me = UUID()
 
-    init(_ key: String, amount: Int = 0, every: ((Value) -> Double?)? = nil, load: @escaping () async throws -> Value, @ViewBuilder content: @escaping (Value) -> Content) {
-        self.key = key; self.amount = amount; self.every = every; self.load = load; self.content = content
+    init(_ key: String, amount: Int = 0, every: ((Value) -> Double?)? = nil, quiet: Bool = false, load: @escaping () async throws -> Value, @ViewBuilder content: @escaping (Value) -> Content) {
+        self.key = key; self.amount = amount; self.every = every; self.quiet = quiet; self.load = load; self.content = content
     }
 
     var body: some View {
         Group {
             if let value, shown == key { content(value) }
+            else if quiet { Color.clear.frame(height: 0) }
             else if let problem {
                 VStack(spacing: 14) {
                     Text(problem).font(.body13).foregroundStyle(Palette.lichen).multilineTextAlignment(.center)
@@ -71,7 +74,7 @@ struct Loaded<Value: Sendable, Content: View>: View {
             catch {
                 let error = error as? GitHubError ?? .unreadable
                 failures += 1
-                if shown != key {
+                if shown != key, !quiet {
                     problem = error.message
                     canRetry = error.mayPass
                 } else { store.failed(.page(me), error) }
