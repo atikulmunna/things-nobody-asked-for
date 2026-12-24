@@ -49,6 +49,9 @@ Click **Edit** (⌘E) to drag cards into order, give each one a color, or unpin 
 Jobs and steps with their times, the log of each finished job, and the files the run produced, which you
 can save to your Mac. If something failed, **run the failed jobs again** from here.
 
+To hear about runs while you're in another app, turn on **Tell Me When Runs Finish** in the Mergrove menu. It covers
+your pinned repositories and works while Mergrove is open, also when it's minimized. Closing its window quits it.
+
 ### Pull requests and issues
 
 <p align="center">
@@ -100,6 +103,9 @@ If an organization's repositories are missing, it may have to approve Mergrove f
   repositories, workflows and organization membership. Mergrove changes only what you tell it to:
   marking notifications as read, comments, merging, closing, reopening and running failed jobs again.
   Merging, closing and marking everything as read ask first.
+- Alerts about finished runs are off until you turn them on. An alert holds the repository, the workflow's name
+  and the result. macOS may show it on the lock screen, and keeps it in Notification Center until you clear it,
+  turn alerts off or sign out.
 - Pins and colors are saved on this Mac. What you read isn't.
 - After an update, macOS may ask whether Mergrove can use its saved login, because the app isn't signed with an
   Apple developer account. Choose **Always Allow**.

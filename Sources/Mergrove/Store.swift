@@ -28,6 +28,7 @@ final class Store {
     private(set) var editingPins = false
     private(set) var chosenPin: String?
     let downloads = Downloads()
+    let alerts: Alerts
     private(set) var inbox: [InboxItem] = []
     private(set) var waiting = Listing<ThreadSummary>()
     private(set) var mine = Listing<ThreadSummary>()
@@ -83,6 +84,8 @@ final class Store {
     private var demoRuns: [String: DemoRun] = [:]
     private var nextCheck: [String: Date] = [:]
     private var typical: [Int: TimeInterval] = [:]
+    /// What the last look at each pinned repository's runs found: the newest one, and those that weren't finished.
+    private var looked: [String: (newest: Int, open: Set<Int>)] = [:]
     private var refreshDetails = false
     private var refreshList = false
     private var pausedUntil = Date.distantPast
@@ -100,6 +103,7 @@ final class Store {
         access = defaults.string(forKey: "signIn").flatMap(Access.init)
         ready = client != nil
         demo = env["MERGROVE_DEMO"] == "1"
+        alerts = Alerts(defaults: defaults, demo: env["MERGROVE_DEMO"] == "1")
         editingPins = env["MERGROVE_EDIT"] == "1"
         testPins = env["MERGROVE_PINS"]?.split(separator: ",").map(String.init)
         page = env["MERGROVE_PAGE"].flatMap { name in Page.allCases.first { "\($0)" == name } } ?? .home
@@ -217,6 +221,18 @@ final class Store {
     func zoom(_ step: Int) {
         codeSize = step == 0 ? CodeSize.normal : CodeSize.next(codeSize, step)
         if !demo { defaults.set(codeSize, forKey: "codeSize") }
+    }
+
+    /// Turns the alerts about finished runs on or off.
+    func tellMe(_ wanted: Bool) async {
+        if let problem = await alerts.turn(wanted) { say(problem, passed: false) }
+        else if wanted { say("Mergrove tells you when runs finish, as long as it's open") }
+    }
+    /// Opens what an alert was about.
+    func openRun(_ run: Int, of repo: String) {
+        let route = Route.run(repo, run)
+        if notice?.route == route { notice = nil }
+        open(route)
     }
 
     // MARK: Changes
@@ -351,7 +367,7 @@ final class Store {
     private func forget() {
         repos = [:]; order = []; sharedOrder = []; pinned = []; inbox = []; waiting = Listing(); mine = Listing(); homeSize = HomeSize(); homeLoaded = HomeSize(); seen = [:]; kept = [:]; drafts = [:]
         path = []; page = .home; search = ""; selected = nil; notice = nil; editingPins = false; chosenPin = nil; downloads.stopAll()
-        listsLoaded = false; account = nil; nextCheck = [:]; typical = [:]
+        listsLoaded = false; account = nil; nextCheck = [:]; typical = [:]; looked = [:]; alerts.clear()
     }
 
     // MARK: Pins
@@ -386,6 +402,8 @@ final class Store {
     private func pinsChanged() {
         // Nobody asks about an unpinned one any more, so nothing would clear its failure.
         failures = failures.filter { if case .runs(let id) = $0.key { pinned.contains(id) } else { true } }
+        // Pinned again later, what finished in between isn't news.
+        looked = looked.filter { pinned.contains($0.key) }
         refreshDetails = true
         if !demo, testPins == nil { defaults.set(pinned, forKey: "pins") }
     }
@@ -704,7 +722,7 @@ final class Store {
         repos[repo.id] = repo
     }
 
-    private func checkRuns(_ id: String) async throws {
+    func checkRuns(_ id: String) async throws {
         guard let client else { return }
         let answer: API.Runs
         do { answer = try await client.get("repos/\(id)/actions/runs?per_page=20") }
@@ -728,9 +746,7 @@ final class Store {
         repo.checked = true
         withAnimation(.smooth) { repos[id] = repo }
 
-        if let before, before.phase.isActive, let ended = answer.workflowRuns.first(where: { $0.id == before.id }), !ended.phase.isActive {
-            announce(id, before, ended.phase, ended.length)
-        }
+        announce(id, ended(in: answer.workflowRuns, of: id))
         let active = run?.phase.isActive == true
         nextCheck[id] = .now + (active ? (visible ? 5 : 15) : (visible ? 20 : 60)) * pace
     }
@@ -743,13 +759,29 @@ final class Store {
         return length
     }
 
-    private func announce(_ id: String, _ run: Run, _ phase: Phase, _ length: TimeInterval) {
-        let result = switch phase {
-        case .passed: "passed in \(Format.duration(length))"
-        case .failed: "failed after \(Format.duration(length))"
-        default: "was cancelled"
+    /// The runs that finished since the last look, also short ones that were never seen running. The first look only takes note.
+    private func ended(in runs: [API.WorkflowRun], of id: String) -> [Run] {
+        let last = looked[id]
+        looked[id] = (max(last?.newest ?? 0, runs.map(\.id).max() ?? 0), Set(runs.filter { $0.phase.isActive || $0.phase == .blocked }.map(\.id)))
+        guard let last else { return [] }
+        return runs.filter { [.passed, .failed, .cancelled].contains($0.phase) && ($0.id > last.newest || last.open.contains($0.id)) }.map { $0.model() }
+    }
+
+    private func announce(_ id: String, _ runs: [Run]) {
+        // The one that needs you most is what a click opens.
+        guard let run = runs.first(where: { $0.phase == .failed }) ?? runs.first(where: { $0.phase != .passed }) ?? runs.first else { return }
+        let length = Format.duration(run.elapsed(at: .now)), failed = runs.count { $0.phase == .failed }, cancelled = runs.count { $0.phase == .cancelled }
+        let text = if runs.count > 1 { "\(runs.count) runs finished\(failed > 0 ? ", \(failed) failed" : "")\(cancelled > 0 ? ", \(cancelled) cancelled" : "")" }
+        else {
+            switch run.phase {
+            case .passed: "\(run.workflow) passed in \(length)"
+            case .failed: "\(run.workflow) failed after \(length)"
+            default: "\(run.workflow) was cancelled"
+            }
         }
-        say("\(id.repoName): \(run.workflow) \(result)", passed: phase == .passed, route: .run(id, run.id))
+        let name = cardTitle(repos[id] ?? Repo(id: id))
+        say("\(name): \(text)", passed: run.phase == .passed, route: .run(id, run.id))
+        Task { if let problem = await alerts.tell(Alert(title: name, text: text, repo: id, run: run.id)) { say(problem, passed: false) } }
     }
     private func clearNotice() {
         if let notice, Date.now.timeIntervalSince(notice.at) > 7 { self.notice = nil }
@@ -759,7 +791,7 @@ final class Store {
         for (id, script) in demoRuns {
             let before = repos[id]?.run, run = script.run(at: .now)
             if before != run { withAnimation(.smooth) { repos[id]?.run = run } }
-            if let before, before.phase.isActive, !run.phase.isActive { announce(id, run, run.phase, run.elapsed(at: .now)) }
+            if let before, before.phase.isActive, !run.phase.isActive { announce(id, [run]) }
         }
     }
 }

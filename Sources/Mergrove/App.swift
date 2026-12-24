@@ -2,7 +2,17 @@ import SwiftUI
 
 @main
 struct MergroveApp: App {
-    @State private var store = Store()
+    @State private var store: Store
+
+    init() {
+        let store = Store()
+        _store = State(initialValue: store)
+        AlertCenter.shared.listen { repo, run in
+            NSApplication.shared.activate()
+            NSApplication.shared.windows.first { $0.isMiniaturized }?.deminiaturize(nil)
+            store.openRun(run, of: repo)
+        }
+    }
 
     var body: some Scene {
         Window("Mergrove", id: "main") {
@@ -14,6 +24,7 @@ struct MergroveApp: App {
         .defaultSize(width: 1180, height: 720)
         .commands {
             CommandGroup(after: .appSettings) {
+                Toggle("Tell Me When Runs Finish", isOn: Binding(get: { store.alerts.on }, set: { on in Task { await store.tellMe(on) } })).disabled(store.demo)
                 Button(store.account.map { "Sign Out of \($0)…" } ?? "Sign Out…") { store.asksToSignOut = true }.disabled(!store.ready || store.demo)
             }
             CommandGroup(before: .sidebar) {
