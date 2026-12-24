@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/icon.png" width="160" alt="Mergrove icon: a green git branch on black">
+  <img src="docs/icon.png" width="160" alt="Mergrove icon: a green mangrove tree with five roots, on near-black">
 </p>
 
 <h1 align="center">Mergrove</h1>
@@ -7,44 +7,45 @@
 <p align="center">GitHub as a native Mac app: your repositories, reviews and workflow runs, without the clutter.</p>
 
 <p align="center">
-  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mergrove-v1.0.1/Mergrove-1.0.1.dmg"><img src="docs/download.png" width="208" alt="Download Mergrove for Mac"></a>
+  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mergrove-v1.0.0/Mergrove-1.0.0.dmg"><img src="docs/download.png" width="208" alt="Download Mergrove for Mac"></a>
 </p>
 
-<p align="center">
-  <img src="docs/home.png" width="760" alt="Mergrove's Home: six pinned repositories as colored cards, two of them with a workflow running and the time left, one failed, above your pull requests and unread notifications">
-</p>
+<table>
+  <tr>
+    <td width="50%"><img src="docs/home.png" alt="Home: eight pinned repositories with the state of their workflows, above what waits for a review, your pull requests and unread notifications"></td>
+    <td width="50%"><img src="docs/inbox.png" alt="Inbox: notifications grouped by repository, with an issue and its comments open beside them"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/changes.png" alt="The changes of a pull request: removed lines in red, added lines in green, and colored TypeScript"></td>
+    <td width="50%"><img src="docs/run.png" alt="A failed workflow run: its jobs and steps with their times, the files it made, and the log with the failed test in red"></td>
+  </tr>
+</table>
 
-Pin the repositories you care about and each one becomes a card that shows how its latest workflow run
-is going: which jobs are done, how long is left, and whether it passed. Everything else is a click
-away and stays in the app. It's written in Swift and SwiftUI, on true black with Liquid Glass.
+<p align="center"><sub>Home, the Inbox, a pull request and a failed run. The people and projects are made up.</sub></p>
+
+Pin the repositories you care about and Home shows how the latest workflow run of each is going: which jobs
+are done, how long is left, and whether it passed. Everything else is a click away and stays in the app. It's
+written in Swift and SwiftUI, dark and quiet, with color only where it tells you something.
 
 ## What it does
 
-- **Home**: your pinned repositories, your open pull requests and your unread notifications.
+- **Home**: your pinned repositories, what waits for your review, your open pull requests and unread notifications.
 - **Inbox**: notifications grouped by repository, with a reader beside the list.
 - **Repositories** and **Shared**: your own repositories, and other people's that you have access to. The mark
   in front of a name says whose it is: a dot for yours, a ring for shared with you, a fork for a copy of yours.
 - **Inside a repository**: the readme, pull requests, issues, workflow runs and code. The button at the right end
   of the tabs switches the readme and the code to another branch.
 - **Readmes and comments** are drawn natively, with tables, task lists, images and Mermaid diagrams.
-- **Code** is colored for about 35 languages, in files, diffs and code blocks.
+- **Code** is colored for about 35 languages, in files, diffs and code blocks. Make it bigger or smaller with ⌘+ and ⌘−.
 
-### Pinned cards
+### Pins
 
-The ring has one piece per job and fills as the steps finish. The time left is worked out from how long
-that workflow usually takes. A failed run on the main branch stays visible until a newer run fixes it.
+The ring beside a name has one piece per job and fills as the steps finish. The time left is worked out from how
+long that workflow usually takes. A failed run on the main branch stays visible until a newer run fixes it.
 
-<p align="center">
-  <img src="docs/edit-pins.png" width="760" alt="Editing pins: each card has a cross to unpin it, a row of ten colors sits under the chosen card, and an outlined card adds a repository">
-</p>
-
-Click **Edit** (⌘E) to drag cards into order, give each one a color, or unpin it.
+Click **Edit** (⌘E) to drag pins into order or unpin them.
 
 ### Workflow runs
-
-<p align="center">
-  <img src="docs/run.png" width="760" alt="A finished workflow run: its job and steps with their times on the left, the file it produced at the bottom, and the log on the right">
-</p>
 
 Jobs and steps with their times, the log of each finished job, and the files the run produced, which you
 can save to your Mac. If something failed, **run the failed jobs again** from here.
@@ -53,10 +54,6 @@ To hear about runs while you're in another app, turn on **Tell Me When Runs Fini
 your pinned repositories and works while Mergrove is open, also when it's minimized. Closing its window quits it.
 
 ### Pull requests and issues
-
-<p align="center">
-  <img src="docs/changes.png" width="760" alt="The Changes tab of a pull request: a diff with added lines in green, removed lines in red and colored Python code">
-</p>
 
 The conversation, commits, changes and checks of a pull request, with where its reviews stand and whether
 it can be merged. You can **comment, merge, close and reopen**.
@@ -74,12 +71,13 @@ the website's job. The arrow at the top right opens the page you're on in your b
 | ⌘[ | Back |
 | ⌘R | Refresh |
 | ⌘E | Edit pins |
+| ⌘+ ⌘− ⌘0 | Bigger, smaller and normal code |
 | ↑ ↓ | Next and previous notification in the Inbox |
 | ⌘↩ | Post the comment you're writing |
 
 ## Install
 
-Download `Mergrove-1.0.1.dmg` from the [1.0.1 release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mergrove-v1.0.1),
+Download `Mergrove-1.0.0.dmg` from the [1.0.0 release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mergrove-v1.0.0),
 open it and drag Mergrove into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then
@@ -106,7 +104,7 @@ If an organization's repositories are missing, it may have to approve Mergrove f
 - Alerts about finished runs are off until you turn them on. An alert holds the repository, the workflow's name
   and the result. macOS may show it on the lock screen, and keeps it in Notification Center until you clear it,
   turn alerts off or sign out.
-- Pins and colors are saved on this Mac. What you read isn't.
+- Your pins, the size of code and whether alerts are on are saved on this Mac. What you read isn't.
 - After an update, macOS may ask whether Mergrove can use its saved login, because the app isn't signed with an
   Apple developer account. Choose **Always Allow**.
 
@@ -121,7 +119,7 @@ cd Mergrove
 ./build.sh install          # copy to /Applications
 UNIVERSAL=1 ./build.sh      # Apple silicon and Intel
 Scripts/package.sh          # dist/Mergrove-<version>.dmg, universal, for sharing
-swift test                  # the tests, with Xcode's toolchain
+Scripts/test.sh             # the tests, with Xcode's toolchain
 ```
 
 `GitHubClientID` in `Resources/Info.plist` is the public ID of Mergrove's sign-in on GitHub, not a secret. For
@@ -131,7 +129,7 @@ Debug switches (environment variables), e.g. `MERGROVE_DEMO=1 build.noindex/Merg
 
 | Variable | Effect |
 | --- | --- |
-| `MERGROVE_DEMO=1` | Made-up repositories and runs, without signing in |
+| `MERGROVE_DEMO=1` | Made-up people and projects to look around in, without signing in |
 | `MERGROVE_PAGE=home\|inbox\|repos\|shared` | Opens that page |
 | `MERGROVE_OPEN=<github link>` | Opens a repository, pull request, issue, run or file |
 | `MERGROVE_PINS=owner/a,owner/b` | Shows these pins without saving them |
