@@ -128,10 +128,12 @@ struct MainView: View {
                 }
             }
             .transition(.opacity)
+            .environment(\.isCovered, !store.path.isEmpty)
             .allowsHitTesting(store.path.isEmpty).accessibilityHidden(!store.path.isEmpty)
             .transformPreference(BottomBar.self) { if !store.path.isEmpty { $0 = 0 } }
             ForEach(Array(store.path.enumerated()), id: \.offset) { i, route in
                 RouteView(route: route).frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.black)
+                    .environment(\.isCovered, i != store.path.count - 1)
                     .allowsHitTesting(i == store.path.count - 1).accessibilityHidden(i != store.path.count - 1)
                     .transformPreference(BottomBar.self) { if i != store.path.count - 1 { $0 = 0 } }
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(x: 18)))
@@ -160,7 +162,7 @@ private struct Notices: View {
                 .buttonStyle(.plain)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             } else if store.ready, let problem = store.problem {
-                pill("\(problem.message). Showing the last update.").modifier(Glass()).transition(.opacity)
+                pill("\(problem.message.trimmingSuffix(".")). Showing the last update.").modifier(Glass()).transition(.opacity)
             }
         }
         .padding(.bottom, max(20, above + 4))

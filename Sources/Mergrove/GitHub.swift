@@ -22,6 +22,20 @@ enum GitHubError: Error, Equatable {
         case .server(let code): "GitHub answered with error \(code)"
         }
     }
+
+    /// Whether the same question may well be answered later.
+    var mayPass: Bool {
+        switch self {
+        case .offline, .limited: true
+        case .server(let code): code >= 500
+        default: false
+        }
+    }
+    /// Seconds to wait after so many failures in a row, longer each time. Nil when asking again won't help.
+    func pause(after failures: Int) -> Double? {
+        if case .limited(let until) = self { return max(5, until.timeIntervalSinceNow) }
+        return mayPass ? min(60, 5 * pow(2, Double(failures - 1))) : nil
+    }
 }
 
 enum GitHubCLI {

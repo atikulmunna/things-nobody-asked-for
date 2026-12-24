@@ -2,6 +2,9 @@ import SwiftUI
 
 enum Page: String, CaseIterable { case home = "Home", inbox = "Inbox", repos = "Repositories", shared = "Shared" }
 
+/// Who asked GitHub something. Each keeps its own failures, so an answer to one doesn't hide that another has none.
+enum Asker: Hashable { case connection, runs(String), details, list, inbox, page(UUID) }
+
 /// A line of news at the bottom of the window. Clicking it opens what it is about.
 struct Notice: Equatable {
     let text: String, passed: Bool, route: Route?
@@ -24,7 +27,7 @@ final class Store {
     private(set) var waiting: [ThreadSummary] = []
     private(set) var mine: [ThreadSummary] = []
     private(set) var ready = false
-    private(set) var problem: GitHubError?
+    private var failures: [Asker: (error: GitHubError, count: Int)] = [:]
     var page = Page.home
     /// What is open on top of the page, the last one in front.
     private(set) var path: [Route] = []
@@ -45,6 +48,8 @@ final class Store {
     private(set) var edits = 0
     /// Answers already shown once, so going back to something is instant while it refreshes.
     @ObservationIgnored var kept: [String: any Sendable] = [:]
+    /// Stretches the waits between questions. Tests make them short.
+    @ObservationIgnored var pace = 1.0
 
     let demo: Bool
     /// Pins given for a test launch are not saved.
@@ -104,6 +109,15 @@ final class Store {
         stepDemo()
         ready = true
     }
+
+    /// Why something on screen may be out of date. One lost answer isn't worth a word: the next one is seconds away.
+    var problem: GitHubError? {
+        let found = failures.values.filter { !ready || $0.count > 1 || !$0.error.mayPass }.map(\.error)
+        // The hourly limit says when things will work again, so it goes first.
+        return found.first { if case .limited = $0 { true } else { false } } ?? found.first { $0 != .offline } ?? found.first
+    }
+    func failed(_ asker: Asker, _ error: GitHubError) { failures[asker] = (error, (failures[asker]?.count ?? 0) + 1) }
+    func answered(_ asker: Asker) { if failures[asker] != nil { failures[asker] = nil } }
 
     var unread: [InboxItem] { inbox.filter { seen[$0.id] == nil } }
     var cards: [Repo] { pinned.map { repos[$0] ?? Repo(id: $0) } }
@@ -259,7 +273,7 @@ final class Store {
         access = choice
         client = nil
         ready = false
-        problem = nil
+        failures = [:]
         signingIn = nil
         pausedUntil = .distantPast
         needsSignIn = choice == .none
@@ -269,7 +283,7 @@ final class Store {
     private func connect() async {
         var made: GitHubClient?
         while !Task.isCancelled, !ready, access != Access.none {
-            await attempt {
+            await attempt(.connection) {
                 let client: GitHubClient
                 if let made { client = made } else { client = GitHubClient(try await self.logins(), config: self.network) }
                 made = client
@@ -280,6 +294,7 @@ final class Store {
                 self.ready = true
             }
             guard !Task.isCancelled, !ready else { return }
+            let problem = failures[.connection]?.error
             needsSignIn = problem == .noCLI || problem == .signedOut || problem == .loginEnded
             // Asking the Keychain again and again could mean a password window every few seconds.
             if problem == .loginEnded { return }
@@ -366,6 +381,8 @@ final class Store {
         }
     }
     private func pinsChanged() {
+        // Nobody asks about an unpinned one any more, so nothing would clear its failure.
+        failures = failures.filter { if case .runs(let id) = $0.key { pinned.contains(id) } else { true } }
         fillColors()
         saveColors()
         refreshDetails = true
@@ -483,18 +500,22 @@ final class Store {
     }
 
     /// Runs one piece of work, keeping what is already on screen if GitHub can't answer.
-    private func attempt(_ work: () async throws -> Void) async {
-        guard Date.now >= pausedUntil else { return }
-        do { try await work(); problem = nil }
+    @discardableResult
+    private func attempt(_ asker: Asker, _ work: () async throws -> Void) async -> Bool {
+        guard Date.now >= pausedUntil else { return false }
+        do { try await work(); answered(asker); return true }
         catch _ where Task.isCancelled {}
         catch let error as GitHubError {
-            problem = error
-            if error == .loginEnded, ready { client = nil; ready = false; needsSignIn = true; session += 1 }
+            failed(asker, error)
+            if error == .loginEnded, ready { failures = failures.filter { $0.key == asker }; client = nil; ready = false; needsSignIn = true; session += 1 }
             if case .limited(let until) = error { pausedUntil = until }
         }
         catch is CancellationError {}
-        catch { problem = .server(200) }
+        catch { failed(asker, .server(200)) }
+        return false
     }
+    /// How old a list may get before it is asked for again. Sooner when the last try failed.
+    private func patience(_ seconds: Double, failed: Bool) -> Double { failed ? 15 * pace : seconds }
 
     private var visible: Bool { NSApplication.shared.occlusionState.contains(.visible) }
 
@@ -502,39 +523,39 @@ final class Store {
         while !Task.isCancelled {
             let due = pinned.filter { (nextCheck[$0] ?? .distantPast) <= .now }
             await withTaskGroup(of: Void.self) { group in
-                for id in due { group.addTask { await self.attempt { try await self.checkRuns(id) } } }
+                for id in due { group.addTask { await self.attempt(.runs(id)) { try await self.checkRuns(id) } } }
             }
             // A failed check waits as long as a quiet one instead of retrying every second.
-            for id in due where (nextCheck[id] ?? .distantPast) <= .now { nextCheck[id] = .now + 20 }
+            for id in due where (nextCheck[id] ?? .distantPast) <= .now { nextCheck[id] = .now + 20 * pace }
             clearNotice()
             try? await Task.sleep(for: .seconds(1))
         }
     }
 
     private func watchDetails() async {
-        var lastDetails = Date.distantPast, lastList = Date.now
+        var lastDetails = Date.distantPast, lastList = Date.now, detailsFailed = false, listFailed = false
         while !Task.isCancelled {
-            if refreshDetails || Date.now.timeIntervalSince(lastDetails) > (visible ? 60 : 300) {
+            if refreshDetails || Date.now.timeIntervalSince(lastDetails) > patience(visible ? 60 : 300, failed: detailsFailed) {
                 refreshDetails = false
                 lastDetails = .now
-                await attempt { try await self.loadDetails() }
+                detailsFailed = await !attempt(.details) { try await self.loadDetails() }
             }
-            if refreshList || Date.now.timeIntervalSince(lastList) > 600, let client {
+            if refreshList || Date.now.timeIntervalSince(lastList) > patience(600, failed: listFailed), let client {
                 refreshList = false
                 lastList = .now
-                await attempt { try await self.loadList(client) }
+                listFailed = await !attempt(.list) { try await self.loadList(client) }
             }
             try? await Task.sleep(for: .seconds(1))
         }
     }
 
     private func watchInbox() async {
-        var last = Date.distantPast
+        var last = Date.distantPast, failed = false
         while !Task.isCancelled {
-            guard refreshInbox || Date.now.timeIntervalSince(last) > (visible ? 60 : 300) else { try? await Task.sleep(for: .seconds(1)); continue }
+            guard refreshInbox || Date.now.timeIntervalSince(last) > patience(visible ? 60 : 300, failed: failed) else { try? await Task.sleep(for: .seconds(1)); continue }
             refreshInbox = false
             last = .now
-            await attempt {
+            failed = await !attempt(.inbox) {
                 guard let client = self.client else { return }
                 let asked = Date.now
                 async let threads: [API.Thread] = client.get("notifications?per_page=50")
@@ -653,7 +674,7 @@ final class Store {
             announce(id, before, ended.phase, ended.length)
         }
         let active = run?.phase.isActive == true
-        nextCheck[id] = .now + (active ? (visible ? 5 : 15) : (visible ? 20 : 60))
+        nextCheck[id] = .now + (active ? (visible ? 5 : 15) : (visible ? 20 : 60)) * pace
     }
 
     private func usualLength(_ id: String, _ workflow: Int, _ client: GitHubClient) async -> TimeInterval? {

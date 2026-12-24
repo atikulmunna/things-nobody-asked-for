@@ -113,6 +113,7 @@ struct HomePage: View {
 
 extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
+    func trimmingSuffix(_ end: String) -> String { hasSuffix(end) ? String(dropLast(end.count)) : self }
     var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }
 
