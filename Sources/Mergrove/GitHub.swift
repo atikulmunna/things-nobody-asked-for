@@ -42,6 +42,8 @@ enum GitHubError: Error, Equatable {
         default: false
         }
     }
+    /// GitHub understood, and says no to this one thing. Nobody needs to hear that about an extra.
+    var isRefusal: Bool { if case .server(let code) = self { code < 500 } else { false } }
     /// Seconds to wait after so many failures in a row, longer each time. Nil when asking again won't help.
     func pause(after failures: Int) -> Double? {
         if case .limited(let until) = self { return max(5, until.timeIntervalSinceNow) }
@@ -108,6 +110,12 @@ actor GitHubClient {
             cache[path] = (etag, data)
         }
         return try Self.decode(data)
+    }
+    /// For numbers that GitHub works out when somebody asks. Nil while it's still at it.
+    func getWhenReady<T: Decodable & Sendable>(_ path: String) async throws -> [T]? {
+        let (data, response) = try await send(try await request(path))
+        // An empty repository has no answer at all.
+        return response.statusCode == 202 ? nil : response.statusCode == 204 ? [] : try Self.decode(data)
     }
 
     func query<T: Decodable & Sendable>(_ text: String, _ variables: [String: any Sendable] = [:]) async throws -> T {
@@ -353,7 +361,7 @@ enum API {
         }
     }
     struct Node: Decodable, Sendable {
-        struct Owner: Decodable, Sendable { let avatarUrl: URL? }
+        struct Owner: Decodable, Sendable { let avatarUrl: URL?, __typename: String? }
         let owner: Owner?, viewerPermission: String?
         static func canWrite(_ permission: String?) -> Bool { ["ADMIN", "MAINTAIN", "WRITE"].contains(permission) }
         struct Count: Decodable, Sendable { let totalCount: Int }
@@ -377,7 +385,7 @@ enum API {
         let viewer: Body
     }
 
-    static let basics = "nameWithOwner description isPrivate pushedAt parent{nameWithOwner} primaryLanguage{name} defaultBranchRef{name} owner{avatarUrl(size:64)} viewerPermission"
+    static let basics = "nameWithOwner description isPrivate pushedAt parent{nameWithOwner} primaryLanguage{name} defaultBranchRef{name} owner{avatarUrl(size:64) __typename} viewerPermission"
     /// Kept light on purpose: adding issue counts for 100 repositories makes GitHub time out.
     static let viewer = """
         query($a:[RepositoryAffiliation!],$c:String){viewer{login pinnedItems(first:6,types:REPOSITORY){nodes{... on Repository{nameWithOwner}}}

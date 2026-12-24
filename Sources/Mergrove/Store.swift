@@ -58,12 +58,15 @@ final class Store {
     var notice: Notice?
     /// How big code is, on this Mac.
     private(set) var codeSize = CodeSize.normal
+    /// Accounts you marked as an organization, because GitHub takes them for a person.
+    private(set) var organizations: Set<String> = []
     /// Comments being written, by "owner/name#12".
     var drafts: [String: String] = [:]
     /// Goes up after every change and refresh, so what is on screen asks GitHub again.
     private(set) var edits = 0
     /// Answers already shown once, so going back to something is instant while it refreshes.
     @ObservationIgnored var kept: [String: any Sendable] = [:]
+    @ObservationIgnored private var partsAsked: [String: (date: Date, edits: Int)] = [:]
     /// Stretches the waits between questions. Tests make them short.
     @ObservationIgnored var pace = 1.0
 
@@ -86,6 +89,7 @@ final class Store {
         testPins = env["MERGROVE_PINS"]?.split(separator: ",").map(String.init)
         page = env["MERGROVE_PAGE"].flatMap { name in Page.allCases.first { "\($0)" == name } } ?? .home
         if let link = env["MERGROVE_OPEN"].flatMap(URL.init), let route = Route(link: link) { path = [route] }
+        if !demo { organizations = Set(defaults.stringArray(forKey: "organizations") ?? []) }
         if !demo, let size = CodeSize.all.first(where: { $0 == defaults.double(forKey: "codeSize") }) { codeSize = size }
         account.changed = { [weak self] in self?.startOver($0) }
         guard demo else { return }
@@ -135,6 +139,17 @@ final class Store {
     /// The name alone, unless two pins share it and the owner is what tells them apart.
     func cardTitle(_ repo: Repo) -> String {
         pinned.filter { $0.repoName == repo.name }.count > 1 ? repo.id : repo.name
+    }
+    /// Somebody else's repository with the same name as another one of yours or theirs, so the name alone doesn't say which it is.
+    func needsOwner(_ id: String) -> Bool {
+        kind(id) != .yours && (order + sharedOrder).contains { $0 != id && $0.repoName == id.repoName }
+    }
+    func isOrganization(_ owner: String) -> Bool {
+        organizations.contains(owner) || repos.values.contains { $0.ownerIsOrganization && $0.owner == owner }
+    }
+    func markOrganization(_ owner: String) {
+        organizations.formSymmetricDifference([owner])
+        if !demo { defaults.set(organizations.sorted(), forKey: "organizations") }
     }
     /// Notifications grouped by repository, the most recently active first.
     var inboxGroups: [(repo: String, items: [InboxItem])] {
@@ -360,6 +375,14 @@ final class Store {
         let parts = key.split(separator: "/")
         return DemoPages.page(key, live: parts.count > 2 ? repos["\(parts[1])/\(parts[2])"]?.run : nil)
     }
+    /// What you did in a repository. The Shared list wants many of these at once, so one is good for ten minutes, or until you refresh.
+    func part(_ id: String) async throws -> Contribution {
+        let known = kept["part/\(id)"] as? Contribution, edits = edits
+        if let known, !known.isCounting, let asked = partsAsked[id], asked.edits == edits, asked.date > .now - 600 { return known }
+        let part = try await github().contribution(id, after: known)
+        partsAsked[id] = (.now, edits)
+        return part
+    }
     /// How many rows a list had when it was last on screen.
     func known(_ key: String) -> Int { (kept[key] as? any Counted)?.count ?? 0 }
     /// Kept, so that the list opens at once the next time.
@@ -391,6 +414,7 @@ final class Store {
         repo.isPrivate = node.isPrivate
         repo.canWrite = API.Node.canWrite(node.viewerPermission)
         if let picture = node.owner?.avatarUrl { repo.ownerPicture = picture }
+        if let type = node.owner?.__typename { repo.ownerIsOrganization = type == "Organization" }
         repo.pushed = node.pushedAt
         repo.parent = node.parent?.nameWithOwner
         if let branch = node.defaultBranchRef {

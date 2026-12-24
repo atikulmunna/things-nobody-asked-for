@@ -77,7 +77,7 @@ struct Loaded<Value: Sendable, Content: View>: View {
                 if shown != key, !quiet {
                     problem = error.message
                     canRetry = error.mayPass
-                } else { store.failed(.page(me), error) }
+                } else if !(quiet && error.isRefusal) { store.failed(.page(me), error) }
                 guard let pause = error.pause(after: failures) else { return }
                 wait = pause
             }

@@ -15,6 +15,7 @@ enum DemoPages {
         let place = rest.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).map(String.init), path = place.count > 1 ? place[1] : ""
         switch parts[0] {
         case "readme": return readme(repo)
+        case "part": return DemoFeed.part(repo, now)
         case "pulls", "issues":
             let open = rest == "true"
             return listing(DemoFeed.threads.filter { $0.repo == repo && $0.isPullRequest == (parts[0] == "pulls") && ($0.state == .open || $0.state == .draft) == open }.map { $0.summary(now) })

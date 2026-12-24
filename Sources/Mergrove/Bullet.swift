@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The small mark in front of a repository says whose it is.
+/// The small mark in front of a repository. Its shape says whose it is, its color what kind.
 struct Bullet: View {
     /// A dot for yours, a ring for other people's, and a fork for their copies of yours.
     enum Kind { case yours, theirs, copy }
@@ -17,13 +17,34 @@ struct Bullet: View {
             case .copy: ForkGlyph(size: 13)
             }
         }
-        .frame(width: width, height: 16).contentShape(.rect).help(meaning).accessibilityElement().accessibilityLabel(meaning)
+        .foregroundStyle(Self.color(id, in: store)).frame(width: width, height: 16).contentShape(.rect).help(meaning).accessibilityElement().accessibilityLabel(meaning)
+    }
+    /// Teal for public, amber for private, blue for shared with you, and pink for a fork, no matter whose. Grey for what is in none of your lists.
+    static func color(_ id: String, in store: Store) -> Color {
+        let repo = store.repos[id]
+        if repo?.parent != nil { return Palette.pink }
+        if store.kind(id) == .yours { return repo?.isPrivate == true ? Palette.amber : Palette.teal }
+        return store.sharedOrder.contains(id) ? Palette.blue : Palette.lichen
     }
     private var meaning: String {
-        switch store.kind(id) {
-        case .yours: "Your repository"
-        case .theirs: store.sharedOrder.contains(id) ? "Shared with you" : "Someone else's repository"
+        let repo = store.repos[id], fork = repo?.parent.map { "fork of \($0)" }
+        return switch store.kind(id) {
+        case .yours: "Your \(repo?.isPrivate == true ? "private" : "public") \(fork ?? "repository")"
+        case .theirs: store.sharedOrder.contains(id) ? "Shared with you\(fork.map { ", a \($0)" } ?? "")" : "Someone else's repository"
         case .copy: "Someone's copy of your repository"
         }
+    }
+}
+
+/// What stands behind a repository's name: whether an organization owns it, and whether it's private.
+struct RepoMarks: View {
+    @Environment(Store.self) private var store
+    let repo: Repo
+    var size: CGFloat = 8.5
+    var body: some View {
+        if store.isOrganization(repo.owner) {
+            Image(systemName: "building.2.fill").font(.system(size: size)).foregroundStyle(Palette.lichen).help("\(repo.owner) is an organization").accessibilityLabel("Organization")
+        }
+        if repo.isPrivate { Image(systemName: "lock.fill").font(.system(size: size)).foregroundStyle(Palette.lichen).accessibilityLabel("Private") }
     }
 }

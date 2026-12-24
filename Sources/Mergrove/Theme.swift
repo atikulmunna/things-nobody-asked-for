@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// The colors of Vercel, one of the themes that come with the Ghostty terminal. Color says how something is doing; everything else is a plain grey.
+/// The one exception is the mark in front of a repository, which says what kind it is.
 enum Palette {
     /// A step above true black, which is hard on the eyes behind text.
     static let base = Color(hex: 0x101010)
@@ -22,6 +23,8 @@ enum Palette {
     static let amber = Color(hex: 0xFFAE00)
     /// Failed, turned down, removed. The theme's own red is too dark for small text and its light one is pink, so this is between them.
     static let red = Color(hex: 0xFF6166)
+    /// Only for marks: your public repositories, and forks.
+    static let teal = Color(hex: 0x2FD9C0), pink = Color(hex: 0xF97EA8)
     /// The main button of a page, and selected text.
     static let deep = Color(hex: 0x005BE7)
     static let onDeep = Color(hex: 0xFAFAFA)

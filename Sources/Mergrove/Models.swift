@@ -107,6 +107,7 @@ struct Repo: Identifiable, Equatable, Sendable {
     var name: String { id.repoName }
     var owner: String { id.split(separator: "/").first.map(String.init) ?? "" }
     var ownerPicture: URL?
+    var ownerIsOrganization = false
 }
 
 extension String {

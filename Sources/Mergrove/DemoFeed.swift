@@ -107,7 +107,8 @@ enum DemoFeed {
         case "northwind/storefront": ("Deploy", shop)
         case "northwind/ledger", "northwind/mobile": ("Tests", books)
         case "robin-halvard/field-notes", "northwind/runbooks", "northwind/design-tokens", "openshore-data/harbor-map": ("Publish", site)
-        case "robin-halvard/dotfiles", "robin-halvard/sourdough", "robin-halvard/tiny-synth", "robin-halvard/advent-of-code", "northwind/tidepool", "northwind/infra": nil
+        case "robin-halvard/dotfiles", "robin-halvard/sourdough", "robin-halvard/tiny-synth", "robin-halvard/advent-of-code", "robin-halvard/tide-tables", "robin-halvard/boat-budget",
+             "robin-halvard/stargazer", "northwind/tidepool", "northwind/infra": nil
         default: ("Tests", tests)
         }
     }
@@ -152,7 +153,7 @@ enum DemoFeed {
         func repo(_ id: String, _ about: String?, _ language: String, pushed ago: Double, isPrivate: Bool = false, parent: String? = nil) -> Repo {
             let open = threads.filter { $0.repo == id && ($0.state == .open || $0.state == .draft) }
             return Repo(id: id, about: about, language: language, isPrivate: isPrivate, canWrite: true, pushed: now - ago, parent: parent, commit: runs(now)[id]?.title, defaultBranch: "main",
-                        pullRequests: open.count { $0.isPullRequest }, issues: open.count { !$0.isPullRequest }, checked: true)
+                        pullRequests: open.count { $0.isPullRequest }, issues: open.count { !$0.isPullRequest }, checked: true, ownerIsOrganization: ["northwind", "openshore-data"].contains(id.split(separator: "/")[0]))
         }
         return [
             repo("robin-halvard/tidepool", "Tides and weather in a small desktop widget", "Swift", pushed: 30),
@@ -167,6 +168,9 @@ enum DemoFeed {
             repo("robin-halvard/pocket-ferry", "When does the last ferry leave?", "Swift", pushed: 1_100_000),
             repo("robin-halvard/sourdough", "Hydration calculator and a log of the starter", "JavaScript", pushed: 1_900_000),
             repo("robin-halvard/tiny-synth", "A synthesizer in 400 lines", "C", pushed: 4_700_000),
+            repo("robin-halvard/tide-tables", "Tide predictions for 2,400 harbours, free to use", "Python", pushed: 2_600_000, parent: "openshore-data/tide-tables"),
+            repo("robin-halvard/boat-budget", "What the boat really costs", "Python", pushed: 3_300_000, isPrivate: true),
+            repo("robin-halvard/stargazer", "Tonight's sky from your own coordinates", "C++", pushed: 6_100_000, parent: "lena-stormberg/stargazer"),
             repo("robin-halvard/advent-of-code", "A bit late every day", "Rust", pushed: 9_800_000),
             repo("northwind/atlas-api", "Routing and map tiles service", "Go", pushed: 90),
             repo("northwind/storefront", "Customer web shop", "TypeScript", pushed: 240),
@@ -202,6 +206,22 @@ enum DemoFeed {
         }
         return (own + [deed(.push, "Pushed to main and night-sky", "robin-halvard/harbor-cam", ago: 2_300), deed(.push, "Pushed to main", "robin-halvard/dotfiles", ago: 3 * 86_400),
                        deed(.release, "Published Atlas 3.4", "northwind/atlas-api", ago: 90_000, .release("northwind/atlas-api", 34))]).sorted { $0.date > $1.date }
+    }
+    /// What you did in other people's repositories. The commits agree with the year on Home.
+    static func part(_ repo: String, _ now: Date) -> Contribution {
+        let own = threads.filter { $0.repo == repo && $0.isPullRequest && $0.author == you }, seed = repo.utf8.reduce(7) { ($0 &* 31 &+ Int($1)) & 0xFFFF }
+        var left = year(now).places.first { $0.repo == repo }?.commits ?? 6 + seed % 40
+        let everyone = left * (3 + seed % 4) + 11
+        // Sunday, like GitHub's weeks.
+        let latest = Calendar.current.startOfDay(for: now) + 43_200 - Double(Calendar.current.component(.weekday, from: now) - 1) * 86_400
+        var weeks: [Contribution.Week] = []
+        for i in 0..<52 {
+            let chance = (seed &+ i &* i &* 13 &+ i &* 57) & 0x3FF, commits = i == 51 ? left : (24...26).contains(i) || chance % 4 == 0 ? 0 : min(left, 1 + chance % 11)
+            left -= commits
+            weeks.append(Contribution.Week(start: latest - Double(i) * 604_800, commits: commits, added: commits * (18 + chance % 70), removed: commits * (4 + chance % 31)))
+            if left == 0 { break }
+        }
+        return Contribution(pulls: own.count, merged: own.count { $0.state == .merged }, work: Contribution.Work(weeks: weeks.reversed(), everyone: everyone))
     }
     /// Quiet in the summer and at weekends, and the same every time.
     static func year(_ now: Date) -> Year {

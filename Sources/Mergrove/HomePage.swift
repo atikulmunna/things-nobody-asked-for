@@ -155,7 +155,7 @@ struct PinTile: View {
                     HStack(spacing: 8) {
                         HStack(spacing: 5) {
                             Text(store.cardTitle(repo)).font(.strong13).foregroundStyle(Palette.mist).lineLimit(1).truncationMode(.middle)
-                            if repo.isPrivate { Image(systemName: "lock.fill").font(.system(size: 8.5)).accessibilityLabel("Private") }
+                            RepoMarks(repo: repo)
                         }
                         if repo.pullRequests > 0, !editing {
                             HStack(spacing: 3) { PullRequestGlyph().scaleEffect(0.85); Text(repo.pullRequests, format: .number.notation(.compactName)).monospacedDigit() }

@@ -33,8 +33,13 @@ written in Swift and SwiftUI, dark and quiet, with color only where it tells you
   Below them are the last things you did and your year: the contribution graph, your busiest days of the week and the
   repositories with most of your commits. Point at a day to see its number.
 - **Inbox**: notifications grouped by repository, with a reader beside the list.
-- **Repositories** and **Shared**: your own repositories, and other people's that you have access to. The mark
-  in front of a name says whose it is: a dot for yours, a ring for shared with you, a fork for a copy of yours.
+- **Repositories** and **Shared**: your own repositories, all of them or only the private or forked ones, and other
+  people's that you have access to. The mark in front of a name says whose it is: a dot for yours, a ring for shared
+  with you, a fork for a copy of yours. Its color says what kind: teal for public, amber for private, blue for shared and
+  pink for a fork. Repositories of an organization have a small building behind their name. If a team shares a normal
+  account, right-click it in Shared to mark it as an organization.
+- **Your part** in shared repositories: your commits, pull requests, and lines added and removed. On the list for each
+  of them, and week by week on the repository's own page.
 - **Inside a repository**: the readme, pull requests, issues, workflow runs and code. The button at the right end
   of the tabs switches the readme and the code to another branch.
 - **Readmes and comments** are drawn natively, with tables, task lists, images and Mermaid diagrams.

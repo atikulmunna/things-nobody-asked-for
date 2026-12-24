@@ -19,7 +19,7 @@ struct InboxPage: View {
                                 VStack(alignment: .leading, spacing: 1) {
                                     if group.repo != store.inboxGroups.first?.repo || (!store.unread.isEmpty && store.search.isEmpty) { Line().padding(.bottom, 16) }
                                     HStack(spacing: 10) {
-                                        Bullet(id: group.repo, width: 18).foregroundStyle(Palette.lichen)
+                                        Bullet(id: group.repo, width: 18)
                                         Text(group.repo.repoName).font(.heading).foregroundStyle(Palette.lichen)
                                     }
                                     .padding(.leading, 12).padding(.bottom, 4)

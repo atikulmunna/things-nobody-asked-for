@@ -23,8 +23,8 @@ struct RepoPage: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 8) {
-                    Text(repo.name).font(.pageTitle).foregroundStyle(Palette.mist).textSelection(.enabled)
-                    if repo.isPrivate { Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(Palette.lichen).accessibilityLabel("Private") }
+                    (store.needsOwner(id) ? Text("\(Text(repo.owner + "/").foregroundStyle(Palette.lichen))\(repo.name)") : Text(repo.name)).font(.pageTitle).foregroundStyle(Palette.mist).textSelection(.enabled)
+                    RepoMarks(repo: repo, size: 11)
                     PinButton(id: id, pinned: store.isPinned(id))
                     Spacer()
                     if let run = repo.run {
@@ -42,6 +42,11 @@ struct RepoPage: View {
                 }
                 if let origin { Text(origin).font(.small).foregroundStyle(Palette.lichen) }
                 if let about = repo.about, !about.isEmpty { Text(about).font(.body13).foregroundStyle(Palette.lichen).lineLimit(2) }
+                if store.sharedOrder.contains(id) {
+                    // The room is kept, so that the tabs don't move when the answer comes.
+                    Loaded("part/\(id)", every: \.pause, quiet: true) { try await store.part(id) } content: { ContributionView(part: $0) }
+                        .frame(height: ContributionView.height, alignment: .bottom).padding(.top, 8)
+                }
                 HStack {
                     Tabs(items: [(.readme, "Readme", .readme), (.pulls, count("Pull requests", repo.pullRequests), .pulls), (.issues, count("Issues", repo.issues), .issues),
                                  (.runs, "Runs", .runs), (.code, "Code", .code)], selection: $tab)
