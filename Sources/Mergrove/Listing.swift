@@ -12,6 +12,11 @@ struct Listing<Item: Identifiable & Sendable>: Sendable {
         items += page.filter { !known.contains($0.id) }
         self.total = total
     }
+    mutating func remove(_ id: Item.ID) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        items.remove(at: i)
+        total = total.map { $0 - 1 }
+    }
 }
 
 /// Lets a page that opens again ask for as much as it showed before.
@@ -25,15 +30,24 @@ struct MoreRow<Item: Identifiable & Sendable>: View {
     let loading: Bool
     let more: () -> Void
 
-    var body: some View {
-        Row(height: 44) { if !loading { more() } } content: {
-            Group { if loading { ProgressView().controlSize(.mini) } else { Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.aqua) } }
-                .frame(width: 18).accessibilityHidden(true)
-            Text("Show more").foregroundStyle(Palette.aqua)
-            Text(shown).font(.small).foregroundStyle(Palette.lichen).monospacedDigit()
-        }
-    }
+    var body: some View { EndRow(title: "Show more", shown: shown, loading: loading, action: more) }
     private var shown: String {
         list.total.map { "\(list.count.formatted()) of \($0.formatted())" } ?? "\(list.count.formatted()) so far"
+    }
+}
+
+/// The last row of a list that isn't all there.
+struct EndRow: View {
+    let title: String, shown: String
+    var symbol = "chevron.down", loading = false
+    let action: () -> Void
+
+    var body: some View {
+        Row(height: 44) { if !loading { action() } } content: {
+            Group { if loading { ProgressView().controlSize(.mini) } else { Image(systemName: symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.aqua) } }
+                .frame(width: 18).accessibilityHidden(true)
+            Text(title).foregroundStyle(Palette.aqua)
+            Text(shown).font(.small).foregroundStyle(Palette.lichen).monospacedDigit()
+        }
     }
 }

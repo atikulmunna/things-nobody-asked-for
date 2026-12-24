@@ -96,7 +96,15 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ClickTests {
         try await pause(1.2)
         #expect(store.seen.count == 1 && store.path.isEmpty && store.selected == store.seen.first?.key)
         // Read items stay while you're here and are gone when you come back.
-        #expect(store.inbox.count == 4 && store.unread.count == 3)
-        store.show(.home); #expect(store.inbox.count == 3)
+        #expect(store.inbox.count == 6 && store.unread.count == 5)
+        store.show(.home); #expect(store.inbox.count == 5)
+    }
+    @Test func theRestOfTheUnreadIsInTheInbox() async throws {
+        let more = InboxItem(id: "7", isPullRequest: false, title: "One more", repo: "northwind/ledger", reason: "New reply", date: .now, target: .repo("northwind/ledger"))
+        store.take(store.inbox + [more])
+        let window = try await window(HomePage()); defer { window.close() }
+        // Under the six rows that fit.
+        try await click(700, 588, in: window)
+        #expect(store.page == .inbox)
     }
 } }

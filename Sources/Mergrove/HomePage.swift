@@ -73,18 +73,32 @@ struct HomePage: View {
 
     private var work: some View {
         VStack(alignment: .leading, spacing: 20) {
-            if !store.waiting.isEmpty { section("Waiting on you") { ForEach(store.waiting) { ThreadRow(thread: $0) } }; Line() }
+            if !store.waiting.items.isEmpty { section("Waiting on you") { rows(store.waiting, \.waiting) }; Line() }
             section("Your pull requests") {
-                if store.mine.isEmpty { note(store.listsLoaded ? "None open" : "Loading") } else { ForEach(store.mine) { ThreadRow(thread: $0) } }
+                if store.mine.items.isEmpty { note(store.listsLoaded ? "None open" : "Loading") } else { rows(store.mine, \.mine) }
+            }
+            // With nothing of yours open, the places you were last are the likeliest next stop.
+            if store.listsLoaded, store.mine.items.isEmpty, !store.recent.isEmpty {
+                Line()
+                section("Recently pushed") { ForEach(store.recent) { RepoRow(repo: $0, amongOthers: true) } }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    @ViewBuilder private func rows(_ list: Listing<ThreadSummary>, _ size: WritableKeyPath<HomeSize, Int>) -> some View {
+        ForEach(list.items) { ThreadRow(thread: $0) }
+        if list.hasMore {
+            if store.homeLoaded[keyPath: size] < HomeSize.most {
+                MoreRow(list: list, loading: store.homeSize[keyPath: size] != store.homeLoaded[keyPath: size]) { store.showMore(size) }
+            } else { note("Showing \(list.count) of \((list.total ?? list.count).formatted())") }
+        }
     }
 
     private var unread: some View {
         section("Unread") {
             if store.unread.isEmpty { note(store.listsLoaded ? "All caught up" : "Loading") }
-            ForEach(store.unread.prefix(6)) { item in
+            let unread = store.unread
+            ForEach(unread.prefix(6)) { item in
                 Row(height: 52) { store.show(.inbox); store.read(item) } content: {
                     InboxGlyph(item: item)
                     InboxLines(item: item, detail: item.repo.repoName)
@@ -92,6 +106,7 @@ struct HomePage: View {
                     Text(Format.ago(item.date)).font(.small).foregroundStyle(Palette.lichen)
                 }
             }
+            if unread.count > 6 { EndRow(title: "Show all", shown: "6 of \(unread.count)\(store.inboxIsFull ? "+" : "")", symbol: "chevron.right") { store.show(.inbox) } }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

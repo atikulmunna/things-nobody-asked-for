@@ -100,24 +100,29 @@ struct ReposPage: View {
     }
 }
 
-private struct RepoRow: View {
+struct RepoRow: View {
     @Environment(Store.self) private var store
     let repo: Repo
+    /// On Home, where nothing above it says whose it is and the names line up with the other lists.
+    var amongOthers = false
     private var detail: String {
         let about = repo.about ?? ""
         return store.original(of: repo).map { "\(repo.owner)'s fork of your \($0.repoName)" } ?? about
+    }
+    private var name: Text {
+        amongOthers && store.kind(repo.id) != .yours ? Text("\(Text(repo.owner + "/").foregroundStyle(Palette.lichen))\(repo.name)") : Text(repo.name)
     }
     var body: some View {
         HStack(spacing: 2) {
             Row(height: 52) { store.open(.repo(repo.id)) } content: {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Bullet(id: repo.id).foregroundStyle(Palette.lichen).padding(.trailing, 4)
-                        Text(repo.name).font(.strong13).foregroundStyle(Palette.mist).lineLimit(1).truncationMode(.middle)
+                        Bullet(id: repo.id, width: amongOthers ? 18 : 20).foregroundStyle(Palette.lichen).padding(.trailing, 4)
+                        name.font(.strong13).foregroundStyle(Palette.mist).lineLimit(1).truncationMode(.middle)
                         if repo.isPrivate { Image(systemName: "lock.fill").font(.system(size: 8.5)).foregroundStyle(Palette.lichen).accessibilityLabel("Private") }
                         if let parent = repo.parent, store.original(of: repo) == nil { ForkGlyph(size: 11).foregroundStyle(Palette.lichen).help("Fork of \(parent)") }
                     }
-                    if !detail.isEmpty { Text(detail).font(.small).foregroundStyle(Palette.lichen).lineLimit(1).padding(.leading, 30) }
+                    if !detail.isEmpty { Text(detail).font(.small).foregroundStyle(Palette.lichen).lineLimit(1).padding(.leading, amongOthers ? 28 : 30) }
                 }
                 Spacer(minLength: 16)
                 Text(repo.language ?? "").font(.small).foregroundStyle(Palette.lichen).lineLimit(1).fixedSize()

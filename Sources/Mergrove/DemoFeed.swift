@@ -78,10 +78,32 @@ enum DemoFeed {
     }
 
     static func inbox(_ now: Date) -> [InboxItem] {
-        [("Move checkout to the new form", "northwind/storefront", "Review requested", 400.0, true),
-         ("Drop the old cart cookie", "northwind/storefront", "New reply", 5200, true),
-         ("Tiles flicker when zooming quickly", "northwind/atlas-api", "Mentioned", 2900, false),
-         ("Totals differ by one cent on refunds", "northwind/ledger", "Assigned to you", 7800, false)]
-            .map { InboxItem(id: $0.0, isPullRequest: $0.4, title: $0.0, repo: $0.1, reason: $0.2, date: now - $0.3, target: .thread($0.1, 1), isUpToYou: $0.2 != "New reply" && $0.2 != "Mentioned") }
+        func item(_ title: String, _ repo: String, _ reason: String, ago: Double, _ target: Route, isPullRequest: Bool = false, isUpToYou: Bool = false) -> InboxItem {
+            InboxItem(id: title, isPullRequest: isPullRequest, title: title, repo: repo, reason: reason, date: now - ago, target: target, isUpToYou: isUpToYou)
+        }
+        let shop = "northwind/storefront", atlas = "northwind/atlas-api", ledger = "northwind/ledger"
+        return [
+            item("Move checkout to the new form", shop, "Review requested", ago: 400, .thread(shop, 1288), isPullRequest: true, isUpToYou: true),
+            item("Tests workflow run failed for main branch", ledger, "Workflow finished", ago: 1440, .repo(ledger, .runs)),
+            item("Tiles flicker when zooming quickly", atlas, "Mentioned", ago: 2900, .thread(atlas, 402)),
+            item("Keep the cart when signing in", shop, "New reply", ago: 5200, .thread(shop, 1281), isPullRequest: true),
+            item("Totals differ by one cent on refunds", ledger, "Assigned to you", ago: 7800, .thread(ledger, 88), isUpToYou: true),
+            item("Atlas 3.4", atlas, "You follow this", ago: 90_000, .release(atlas, 34)),
+        ]
+    }
+
+    static func waiting(_ now: Date) -> [ThreadSummary] {
+        [thread("northwind/storefront", 1288, "Move checkout to the new form", by: "mira-l", at: now - 9000, checks: .passed, added: 214, removed: 96, tag: Tag(name: "checkout", hex: 0x0E8A16), review: .needed, comments: 4),
+         thread("northwind/ledger", 88, "Totals differ by one cent on refunds", isPullRequest: false, by: "tomasz-w", at: now - 7800, tag: Tag(name: "bug", hex: 0xD73A4A), comments: 3)]
+    }
+    static func mine(_ now: Date) -> [ThreadSummary] {
+        [thread("northwind/atlas-api", 431, "Cache tile lookups per region", at: now - 20_000, checks: .running, added: 88, removed: 12, review: .approved, comments: 2),
+         thread("northwind/ledger", 97, "Round currency at the edge only", at: now - 95_000, checks: .failed, added: 41, removed: 57, review: .changesRequested, comments: 7),
+         thread("sample-user/tidepool", 18, "Read pressure in hPa", state: .draft, at: now - 190_000, checks: .passed, added: 19, removed: 4)]
+    }
+    private static func thread(_ repo: String, _ number: Int, _ title: String, isPullRequest: Bool = true, state: ThreadState = .open, by author: String = "sample-user", at opened: Date,
+                               checks: Phase? = nil, added: Int = 0, removed: Int = 0, tag: Tag? = nil, review: ReviewState = .none, comments: Int = 0) -> ThreadSummary {
+        ThreadSummary(repo: repo, number: number, title: title, isPullRequest: isPullRequest, state: state, author: Person(login: author, avatar: nil), comments: comments, updated: opened,
+                      checks: checks, opened: opened, additions: added, deletions: removed, tags: tag.map { [$0] } ?? [], review: review)
     }
 }

@@ -5,6 +5,12 @@ enum Page: String, CaseIterable { case home = "Home", inbox = "Inbox", repos = "
 /// Who asked GitHub something. Each keeps its own failures, so an answer to one doesn't hide that another has none.
 enum Asker: Hashable { case connection, runs(String), details, list, inbox, page(UUID) }
 
+/// How much Home asks for in each of its lists. GitHub gives a hundred at most.
+struct HomeSize: Equatable, Sendable {
+    static let most = 100
+    var mine = 12, waiting = 12
+}
+
 /// A line of news at the bottom of the window. Clicking it opens what it is about.
 struct Notice: Equatable {
     let text: String, passed: Bool, route: Route?
@@ -23,8 +29,11 @@ final class Store {
     private(set) var chosenPin: String?
     let downloads = Downloads()
     private(set) var inbox: [InboxItem] = []
-    private(set) var waiting: [ThreadSummary] = []
-    private(set) var mine: [ThreadSummary] = []
+    private(set) var waiting = Listing<ThreadSummary>()
+    private(set) var mine = Listing<ThreadSummary>()
+    private(set) var homeSize = HomeSize()
+    /// What the last answer was for. The rest is on its way.
+    private(set) var homeLoaded = HomeSize()
     private(set) var ready = false
     private var failures: [Asker: (error: GitHubError, count: Int)] = [:]
     var page = Page.home
@@ -101,6 +110,8 @@ final class Store {
         pinned = DemoFeed.repos(.now).prefix(6).map(\.id)
         demoRuns = DemoFeed.runs(.now)
         inbox = DemoFeed.inbox(.now)
+        mine.add(DemoFeed.mine(.now), total: nil)
+        waiting.add(DemoFeed.waiting(.now), total: nil)
         listsLoaded = true
         stepDemo()
         ready = true
@@ -117,6 +128,11 @@ final class Store {
     func answered(_ asker: Asker) { if failures[asker] != nil { failures[asker] = nil } }
 
     var unread: [InboxItem] { inbox.filter { seen[$0.id] == nil } }
+    /// The repositories with the latest pushes, without the pinned ones, which have their place already.
+    var recent: [Repo] {
+        let others = (order + sharedOrder).compactMap { repos[$0] }.filter { $0.pushed != nil && !isPinned($0.id) }
+        return Array(others.sorted { ($0.pushed ?? .distantPast) > ($1.pushed ?? .distantPast) }.prefix(5))
+    }
     var cards: [Repo] { pinned.map { repos[$0] ?? Repo(id: $0) } }
     var list: [Repo] { found(in: order) }
     /// Other people's repositories, grouped by who owns them.
@@ -205,8 +221,8 @@ final class Store {
         // The lists on Home come from GitHub's search, which takes a while to notice.
         switch change {
         case .merge(let repo, let number, _, _), .setOpen(let repo, let number, _, false):
-            mine.removeAll { $0.repo == repo && $0.number == number }
-            waiting.removeAll { $0.repo == repo && $0.number == number }
+            mine.remove("\(repo)#\(number)")
+            waiting.remove("\(repo)#\(number)")
         default: break
         }
         edits += 1
@@ -324,7 +340,7 @@ final class Store {
         defaults.set(login, forKey: "account")
     }
     private func forget() {
-        repos = [:]; order = []; sharedOrder = []; pinned = []; inbox = []; waiting = []; mine = []; seen = [:]; kept = [:]; drafts = [:]
+        repos = [:]; order = []; sharedOrder = []; pinned = []; inbox = []; waiting = Listing(); mine = Listing(); homeSize = HomeSize(); homeLoaded = HomeSize(); seen = [:]; kept = [:]; drafts = [:]
         path = []; page = .home; search = ""; selected = nil; notice = nil; editingPins = false; chosenPin = nil; downloads.stopAll()
         listsLoaded = false; account = nil; nextCheck = [:]; typical = [:]
     }
@@ -587,9 +603,9 @@ final class Store {
             last = .now
             failed = await !attempt(.inbox) {
                 guard let client = self.client else { return }
-                let asked = Date.now
+                let asked = Date.now, size = self.homeSize
                 async let threads: [API.Thread] = client.get("notifications?per_page=50")
-                async let home: API.Home = client.query(API.home)
+                async let home: API.Home = client.query(API.home, ["mine": size.mine, "waiting": size.waiting])
                 let (items, lists) = try await (threads.map(\.model), home)
                 guard self.client === client else { return }
                 withAnimation(.smooth) {
@@ -597,11 +613,16 @@ final class Store {
                     self.listsLoaded = true
                     self.inboxIsFull = items.count == 50
                     self.take(items)
-                    self.mine = lists.mine.nodes.map(\.model)
-                    self.waiting = (lists.review.nodes + lists.assigned.nodes).map(\.model).sorted { $0.updated > $1.updated }
+                    self.homeLoaded = size
+                    self.mine = API.Home.list(lists.mine)
+                    self.waiting = API.Home.list(lists.review, lists.assigned)
                 }
             }
         }
+    }
+    func showMore(_ list: WritableKeyPath<HomeSize, Int>) {
+        homeSize[keyPath: list] = homeSize[keyPath: list] < 50 ? 50 : HomeSize.most
+        refreshInbox = true
     }
     /// Takes a fresh list of unread items, keeping the ones you just read in place while you're in the inbox.
     func take(_ items: [InboxItem]) {

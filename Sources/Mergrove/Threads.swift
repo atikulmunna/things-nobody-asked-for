@@ -38,11 +38,20 @@ extension API {
         fragment I on Issue{number title state createdAt updatedAt repository{nameWithOwner} author{login avatarUrl(size:64)} labels(first:6){nodes{name color}} comments{totalCount}}
         """
 
-    struct Home: Decodable, Sendable { let mine: Nodes<Item>, review: Nodes<Item>, assigned: Nodes<Item> }
+    struct Home: Decodable, Sendable {
+        let mine: Nodes<Item>, review: Nodes<Item>, assigned: Nodes<Item>
+        /// One list out of one or more searches, the latest news first.
+        static func list(_ parts: Nodes<Item>...) -> Listing<ThreadSummary> {
+            var list = Listing<ThreadSummary>()
+            list.add(parts.flatMap(\.nodes).map(\.model).sorted { $0.updated > $1.updated }, total: parts.compactMap(\.totalCount).reduce(0, +))
+            list.hasMore = parts.contains { $0.pageInfo?.hasNextPage == true }
+            return list
+        }
+    }
     static let home = """
-        {mine:search(query:"is:open is:pr author:@me archived:false sort:updated-desc",type:ISSUE,first:12){nodes{...P}}
-        review:search(query:"is:open is:pr review-requested:@me archived:false sort:updated-desc",type:ISSUE,first:12){nodes{...P}}
-        assigned:search(query:"is:open is:issue assignee:@me archived:false sort:updated-desc",type:ISSUE,first:12){nodes{...I}}}
+        query($mine:Int!,$waiting:Int!){mine:search(query:"is:open is:pr author:@me archived:false sort:updated-desc",type:ISSUE,first:$mine){totalCount:issueCount pageInfo{hasNextPage} nodes{...P}}
+        review:search(query:"is:open is:pr review-requested:@me archived:false sort:updated-desc",type:ISSUE,first:$waiting){totalCount:issueCount pageInfo{hasNextPage} nodes{...P}}
+        assigned:search(query:"is:open is:issue assignee:@me archived:false sort:updated-desc",type:ISSUE,first:$waiting){totalCount:issueCount pageInfo{hasNextPage} nodes{...I}}}
         \(itemFields)
         """
 
