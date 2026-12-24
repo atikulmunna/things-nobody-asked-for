@@ -78,7 +78,7 @@ private struct ArtifactRow: View {
             switch state {
             case .asking: ProgressView().controlSize(.mini)
             case .loading(let share): Ring([Arc(phase: .running, progress: max(share, 0.03))], size: 16)
-            case .saved: Image(systemName: "checkmark").font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.undertone)
+            case .saved: Image(systemName: "checkmark").font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.green)
             case nil, .failed: if !file.expired { Image(systemName: "arrow.down.to.line").font(.system(size: 12)).foregroundStyle(Palette.lichen) }
             }
         }
@@ -103,7 +103,7 @@ private struct ArtifactRow: View {
         }
     }
     private func color(_ state: Downloads.State?) -> Color {
-        switch state { case .saved: Palette.undertone; case .failed: Palette.oxide; default: Palette.lichen }
+        switch state { case .saved: Palette.green; case .failed: Palette.red; default: Palette.lichen }
     }
     private func help(_ state: Downloads.State?) -> String {
         switch state { case .loading: "Stop"; case .saved: "Show in Finder"; default: file.expired ? "" : "Save on this Mac" }

@@ -54,20 +54,7 @@ import Testing
         store.togglePin("northwind/runbooks"); #expect(store.pinned.last == "northwind/runbooks")
         store.movePin("northwind/runbooks", to: 0); #expect(store.cards.first?.id == "northwind/runbooks" && store.pinned.count == 7)
         store.movePin("northwind/runbooks", to: 99); #expect(store.pinned.first == "northwind/runbooks")
-        store.setColor(.teal, for: "northwind/runbooks"); #expect(store.badge("northwind/runbooks") == .teal)
-        store.togglePin("northwind/runbooks"); #expect(!store.isPinned("northwind/runbooks") && store.badge("northwind/runbooks") == nil)
-        store.togglePin("northwind/runbooks"); #expect(store.badge("northwind/runbooks") == .teal)
-    }
-    @Test func everyPinGetsAColorOfItsOwn() {
-        let store = Store(environment: ["MERGROVE_DEMO": "1"]), colors = store.pinned.compactMap(store.badge)
-        #expect(colors.count == 6 && Set(colors).count == 6)
-    }
-    @Test func textIsReadableOnEveryColor() {
-        for color in PinColor.allCases {
-            let parts = [16, 8, 0].map { Double(color.hex >> UInt32($0) & 0xFF) / 255 }.map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
-            let light = 0.2290 * parts[0] + 0.6917 * parts[1] + 0.0793 * parts[2]
-            #expect((color.isBright ? (light + 0.05) / 0.05 : 1.05 / (light + 0.05)) >= 4.5, "\(color.name)")
-        }
+        store.togglePin("northwind/runbooks"); #expect(!store.isPinned("northwind/runbooks") && store.pinned.count == 6)
     }
     @Test func sharedRepositoriesAreSeparate() {
         let store = Store(environment: ["MERGROVE_DEMO": "1"])

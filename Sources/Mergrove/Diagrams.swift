@@ -74,29 +74,31 @@ import WebKit
     <style>html, body { margin: 0; background: transparent } body > svg { position: absolute; left: 0; top: 0 }</style><body></body>
     """
 
+    /// For the parts of a chart, which need telling apart. All are light enough for dark writing.
+    static let pigments: [UInt32] = [0x5AD7F2, 0xF2C063, 0x4FCB8D, 0xFF9D7A, 0x86B7FF, 0xD5DE7B, 0xFF6E66, 0xE6CDB0, 0x7FA38C, 0xA0A1B0]
+
     static let script = """
-    const mist = '#F3F8F5', lichen = '#A6BBB0', line = '#3B5A4B', phthalo = '#15503A', surface = '#0E1D16', edge = '#2F8F6B'
-    const pigments = [\(PinColor.allCases.map { "'#" + String(format: "%06X", $0.hex) + "'" }.joined(separator: ", "))]
-    const inks = [\(PinColor.allCases.map { $0.isBright ? "'#101A14'" : "'#FFFFFF'" }.joined(separator: ", "))]
+    const base = '#0B0B0F', mist = '#D3D4DE', lichen = '#A0A1B0', line = '#3A3A48', raised = '#22222B', surface = '#16161D', edge = '#5B5C6B', deep = '#0E4452'
+    const pigments = [\(pigments.map { "'#" + String(format: "%06X", $0) + "'" }.joined(separator: ", "))]
     const colors = {}
     pigments.forEach((color, i) => {
-      Object.assign(colors, { ['pie' + (i + 1)]: color, ['cScale' + i]: color, ['cScaleLabel' + i]: inks[i], ['cScaleInv' + i]: line })
-      if (i < 8) Object.assign(colors, { ['git' + i]: color, ['gitBranchLabel' + i]: inks[i], ['gitInv' + i]: mist })
+      Object.assign(colors, { ['pie' + (i + 1)]: color, ['cScale' + i]: color, ['cScaleLabel' + i]: base, ['cScaleInv' + i]: line })
+      if (i < 8) Object.assign(colors, { ['git' + i]: color, ['gitBranchLabel' + i]: base, ['gitInv' + i]: mist })
     })
     mermaid.initialize({
       startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: 'base', look: 'classic',
       fontFamily: '-apple-system, sans-serif',
       secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'suppressErrorRendering', 'theme', 'look', 'themeCSS', 'themeVariables', 'fontFamily'],
       themeVariables: {
-        darkMode: true, background: '#000000', fontFamily: '-apple-system, sans-serif', fontSize: '14px',
-        primaryColor: phthalo, primaryTextColor: mist, primaryBorderColor: edge, secondaryColor: surface, secondaryTextColor: mist, secondaryBorderColor: line,
+        darkMode: true, background: base, fontFamily: '-apple-system, sans-serif', fontSize: '14px',
+        primaryColor: raised, primaryTextColor: mist, primaryBorderColor: edge, secondaryColor: surface, secondaryTextColor: mist, secondaryBorderColor: line,
         tertiaryColor: surface, tertiaryTextColor: mist, tertiaryBorderColor: line, lineColor: lichen, textColor: mist, titleColor: mist,
-        clusterBkg: surface, clusterBorder: line, edgeLabelBackground: '#000000', noteBkgColor: '#24382E', noteTextColor: mist, noteBorderColor: line,
-        actorBkg: phthalo, actorBorder: edge, actorTextColor: mist, actorLineColor: line, signalColor: lichen, signalTextColor: mist,
-        labelBoxBkgColor: surface, labelBoxBorderColor: line, labelTextColor: mist, loopTextColor: mist, activationBkgColor: edge, activationBorderColor: edge, sequenceNumberColor: '#101A14',
-        pieTitleTextColor: mist, pieSectionTextColor: '#FFFFFF', pieLegendTextColor: mist, pieStrokeColor: '#000000', pieOuterStrokeColor: '#000000', pieOpacity: 1,
-        gridColor: line, sectionBkgColor: surface, altSectionBkgColor: '#000000', taskBkgColor: phthalo, taskBorderColor: edge, taskTextColor: mist, taskTextOutsideColor: mist, taskTextLightColor: mist, taskTextDarkColor: mist,
-        activeTaskBkgColor: '#2F5BFF', doneTaskBkgColor: line, commitLabelColor: mist, commitLabelBackground: surface, ...colors
+        clusterBkg: surface, clusterBorder: line, edgeLabelBackground: base, noteBkgColor: raised, noteTextColor: mist, noteBorderColor: line,
+        actorBkg: raised, actorBorder: edge, actorTextColor: mist, actorLineColor: line, signalColor: lichen, signalTextColor: mist,
+        labelBoxBkgColor: surface, labelBoxBorderColor: line, labelTextColor: mist, loopTextColor: mist, activationBkgColor: edge, activationBorderColor: edge, sequenceNumberColor: base,
+        pieTitleTextColor: mist, pieSectionTextColor: base, pieLegendTextColor: mist, pieStrokeColor: base, pieOuterStrokeColor: base, pieOpacity: 1,
+        gridColor: line, sectionBkgColor: surface, altSectionBkgColor: base, taskBkgColor: raised, taskBorderColor: edge, taskTextColor: mist, taskTextOutsideColor: mist, taskTextLightColor: mist, taskTextDarkColor: mist,
+        activeTaskBkgColor: deep, doneTaskBkgColor: line, commitLabelColor: mist, commitLabelBackground: surface, ...colors
       }
     })
     document.body.textContent = ''
@@ -123,7 +125,7 @@ import WebKit
       for (const text of group.querySelectorAll('text, tspan, span, p, div')) {
         const style = getComputedStyle(text), html = !(text instanceof SVGElement), ink = light(html ? style.color : style.fill)
         if (ink === null || (Math.max(ink, back) + 0.05) / (Math.min(ink, back) + 0.05) >= 4) continue
-        text.style.setProperty(html ? 'color' : 'fill', back > 0.18 ? '#101A14' : mist, 'important')
+        text.style.setProperty(html ? 'color' : 'fill', back > 0.18 ? base : mist, 'important')
       }
     }
     for (const box of drawing.querySelectorAll('svg[aria-roledescription^=flowchart] .node > rect, .cluster > rect, rect.actor, rect.note')) {
@@ -131,7 +133,7 @@ import WebKit
     }
     const slices = drawing.querySelectorAll('path.pieCircle')
     drawing.querySelectorAll('text.slice').forEach((text, i) => {
-      if (slices[i] && light(getComputedStyle(slices[i]).fill) > 0.3) text.style.setProperty('fill', '#101A14', 'important')
+      if (slices[i] && light(getComputedStyle(slices[i]).fill) > 0.3) text.style.setProperty('fill', base, 'important')
     })
     return [width, height]
     """
@@ -186,7 +188,7 @@ struct CodeBlock: View {
     }
 }
 
-/// The whole diagram on black, to pinch, scroll or zoom with the buttons.
+/// The whole diagram on its own, to pinch, scroll or zoom with the buttons.
 struct DiagramSheet: View {
     @Environment(\.dismiss) private var dismiss
     let image: NSImage
@@ -206,7 +208,7 @@ struct DiagramSheet: View {
                 .padding(4).glassEffect(.regular.interactive(), in: .capsule).padding(16)
             }
             .overlay(alignment: .topTrailing) { Button("Done") { dismiss() }.buttonStyle(Solid(primary: true)).keyboardShortcut(.cancelAction).padding(16) }
-            .presentationBackground(.black)
+            .presentationBackground(Palette.base)
     }
 
     private func tool(_ symbol: String, _ name: String, _ key: KeyEquivalent, _ act: @escaping () -> Void) -> some View {

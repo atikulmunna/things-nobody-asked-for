@@ -9,7 +9,7 @@ struct MergroveApp: App {
             MainView().environment(store).task(id: store.session) { await store.start() }
                 .frame(minWidth: 860, minHeight: 520)
                 .preferredColorScheme(.dark)
-                .tint(Palette.undertone)
+                .tint(Palette.aqua)
         }
         .defaultSize(width: 1180, height: 720)
         .commands {
@@ -70,7 +70,7 @@ struct MainView: View {
                 } else { ProgressView().controlSize(.small) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Palette.black)
+            .background(Palette.base)
             .overlayPreferenceValue(BottomBar.self, alignment: .bottom) { Notices(above: $0) }
             .toolbar {
                 if !store.path.isEmpty {
@@ -94,10 +94,10 @@ struct MainView: View {
             }
             .toolbar(removing: .title)
             // In full screen macOS puts the toolbar on a grey bar of its own, unless it is given a color.
-            .toolbarBackground(Palette.black, for: .windowToolbar)
+            .toolbarBackground(Palette.base, for: .windowToolbar)
             .toolbarBackgroundVisibility(fullScreen ? .visible : .hidden, for: .windowToolbar)
         }
-        .containerBackground(Palette.black, for: .window)
+        .containerBackground(Palette.base, for: .window)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in fullScreen = true }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in fullScreen = false }
         .confirmationDialog("Sign out of GitHub?", isPresented: $store.asksToSignOut, titleVisibility: .visible) {
@@ -132,7 +132,7 @@ struct MainView: View {
             .allowsHitTesting(store.path.isEmpty).accessibilityHidden(!store.path.isEmpty)
             .transformPreference(BottomBar.self) { if !store.path.isEmpty { $0 = 0 } }
             ForEach(Array(store.path.enumerated()), id: \.offset) { i, route in
-                RouteView(route: route).frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.black)
+                RouteView(route: route).frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.base)
                     .environment(\.isCovered, i != store.path.count - 1)
                     .allowsHitTesting(i == store.path.count - 1).accessibilityHidden(i != store.path.count - 1)
                     .transformPreference(BottomBar.self) { if i != store.path.count - 1 { $0 = 0 } }
@@ -173,7 +173,7 @@ private struct Notices: View {
     private struct Glass: ViewModifier {
         func body(content: Content) -> some View {
             content.padding(.horizontal, 18).padding(.vertical, 11).contentShape(.capsule)
-                .glassEffect(.regular.tint(Palette.phthalo.opacity(0.6)).interactive(), in: .capsule)
+                .glassEffect(.regular.tint(Palette.raised.opacity(0.6)).interactive(), in: .capsule)
         }
     }
 }

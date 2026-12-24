@@ -32,7 +32,7 @@ struct ThreadDetails: View {
                 ForEach(thread.linked) { other in
                     Button { store.open(.thread(other.repo, other.number)) } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 7) {
-                            KindGlyph(isPullRequest: other.isPullRequest, color: other.state.color)
+                            KindGlyph(isPullRequest: other.isPullRequest, state: other.state)
                             Text("\(other.title) #\(String(other.number))").foregroundStyle(Palette.mist).lineLimit(2).multilineTextAlignment(.leading)
                         }
                         .contentShape(.rect)
@@ -49,18 +49,18 @@ struct ThreadDetails: View {
 
     @ViewBuilder private var status: some View {
         switch thread.review {
-        case .approved: line("checkmark", "Approved", Palette.undertone)
-        case .changesRequested: line("xmark", "Changes requested", Palette.oxide)
-        case .needed: line("eye", "Needs a review", Palette.lichen)
+        case .approved: line("checkmark", "Approved", Palette.green)
+        case .changesRequested: line("xmark", "Changes requested", Palette.red)
+        case .needed: line("eye", "Needs a review", Palette.amber)
         case .none: line("eye", "No review yet", Palette.lichen)
         }
         let failed = thread.checks.count { $0.phase == .failed }, active = thread.checks.count { $0.phase.isActive }
-        if failed > 0 { line("xmark", "\(failed) of \(count(thread.checks.count, "check")) failed", Palette.oxide) }
-        else if active > 0 { line("circle.dotted", "\(active) of \(count(thread.checks.count, "check")) running", Palette.undertone) }
-        else if !thread.checks.isEmpty { line("checkmark", "\(count(thread.checks.count, "check")) passed", Palette.undertone) }
-        if thread.conflicts { line("xmark", "Conflicts with \(thread.base)", Palette.oxide) }
+        if failed > 0 { line("xmark", "\(failed) of \(count(thread.checks.count, "check")) failed", Palette.red) }
+        else if active > 0 { line("circle.dotted", "\(active) of \(count(thread.checks.count, "check")) running", Palette.aqua) }
+        else if !thread.checks.isEmpty { line("checkmark", "\(count(thread.checks.count, "check")) passed", Palette.green) }
+        if thread.conflicts { line("xmark", "Conflicts with \(thread.base)", Palette.red) }
         else if thread.mergeStatus == "UNKNOWN" { line("circle.dotted", "Checking for conflicts", Palette.lichen) }
-        else { line("checkmark", "No conflicts with \(thread.base)", Palette.undertone) }
+        else { line("checkmark", "No conflicts with \(thread.base)", Palette.green) }
     }
     private func line(_ symbol: String, _ text: String, _ color: Color) -> some View {
         HStack(spacing: 8) {
@@ -74,8 +74,8 @@ struct ThreadDetails: View {
             Text(person.login).foregroundStyle(Palette.mist).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 6)
             switch state {
-            case .approved: Text("Approved").foregroundStyle(Palette.undertone)
-            case .changesRequested: Text("Changes").foregroundStyle(Palette.oxide)
+            case .approved: Text("Approved").foregroundStyle(Palette.green)
+            case .changesRequested: Text("Changes").foregroundStyle(Palette.red)
             case .commented: Text("Commented")
             case .dismissed: Text("Dismissed")
             case .asked: Text("Asked")
@@ -96,14 +96,14 @@ struct DiffCount: View {
     let added: Int, removed: Int
     var body: some View {
         HStack(spacing: 5) {
-            Text("+\(added)").foregroundStyle(Palette.undertone)
-            Text("−\(removed)").foregroundStyle(Palette.oxide)
+            Text("+\(added)").foregroundStyle(Palette.green)
+            Text("−\(removed)").foregroundStyle(Palette.red)
         }
         .monospacedDigit().accessibilityElement().accessibilityLabel("\(added) added, \(removed) removed")
     }
 }
 
-/// A label in the color it has on GitHub, kept visible on black.
+/// A label: a dot in the color it has on GitHub, and its name.
 struct TagView: View {
     let tag: Tag
     var body: some View {
@@ -112,10 +112,9 @@ struct TagView: View {
         let color = dark ? Palette.lichen : Color(hex: tag.hex)
         HStack(spacing: 5) {
             Circle().fill(color.mix(with: .white, by: 0.15)).frame(width: 7, height: 7)
-            Text(tag.name).foregroundStyle(Palette.mist).lineLimit(1)
+            Text(tag.name).foregroundStyle(Palette.lichen).lineLimit(1)
         }
-        .font(.system(size: 11)).padding(.leading, 7).padding(.trailing, 9).frame(height: 20)
-        .background { Capsule().fill(Palette.surface).overlay { Capsule().fill(color.opacity(0.2)) } }
+        .font(.small).padding(.trailing, 6).frame(height: 18)
         .accessibilityElement().accessibilityLabel("Label \(tag.name)")
     }
 }
@@ -150,7 +149,7 @@ struct EventView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: event.symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(event.tone == .good ? Palette.undertone : event.tone == .bad ? Palette.oxide : Palette.lichen)
+            mark.foregroundStyle(event.tone == .good ? Palette.green : event.tone == .merged ? Palette.merged : event.tone == .bad ? Palette.red : Palette.lichen)
                 .frame(width: 26, height: 20).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 if let route = event.route { Button { store.open(route) } label: { sentence.contentShape(.rect) }.buttonStyle(.plain).pointerStyle(.link) } else { sentence }
@@ -159,7 +158,7 @@ struct EventView: View {
                     VStack(spacing: 0) {
                         ForEach(event.commits.suffix(8)) { CommitLine(commit: $0, repo: repo) }
                         if event.commits.count > 8 {
-                            Button("Show all \(event.commits.count) commits", action: showAll).buttonStyle(.plain).foregroundStyle(Palette.undertone).padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading)
+                            Button("Show all \(event.commits.count) commits", action: showAll).buttonStyle(.plain).foregroundStyle(Palette.aqua).padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 }
@@ -168,6 +167,10 @@ struct EventView: View {
         .font(.small).frame(maxWidth: 740 + 38, alignment: .leading)
     }
 
+    @ViewBuilder private var mark: some View {
+        if event.tone == .merged { MergeGlyph() } else if !event.commits.isEmpty { CommitGlyph() }
+        else { Image(systemName: event.symbol).font(.system(size: 10, weight: .medium)) }
+    }
     private var sentence: some View {
         var text = AttributedString(event.actor?.login ?? "GitHub")
         text.foregroundColor = Palette.mist; text.font = .system(size: 12, weight: .medium)
@@ -195,7 +198,7 @@ struct CommitLine: View {
     var body: some View {
         Button { store.open(.commit(repo, commit.id)) } label: {
             HStack(spacing: 8) {
-                Text(commit.headline).foregroundStyle(hovering ? Palette.undertone : Palette.mist).lineLimit(1)
+                Text(commit.headline).foregroundStyle(hovering ? Palette.aqua : Palette.mist).lineLimit(1)
                 Spacer(minLength: 8)
                 if let checks = commit.checks { Ring(checks, size: 12) }
                 Text(commit.short).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.lichen)
@@ -251,7 +254,7 @@ struct CommitPage: View {
                     .font(.small).foregroundStyle(Palette.lichen)
                 }
                 .padding(.horizontal, 30).padding(.top, 16).padding(.bottom, 14).frame(maxWidth: 960, alignment: .leading).frame(maxWidth: .infinity)
-                Line(light: 0.2)
+                Line()
                 ChangesView(files: files, total: files.count, message: more).frame(maxWidth: 960).frame(maxWidth: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -269,7 +272,7 @@ struct CommitMessage: View {
         VStack(alignment: .leading, spacing: 9) {
             Text(long && !whole ? Self.start(of: text) : text).font(.body13).lineSpacing(3).foregroundStyle(Palette.mist.opacity(0.85)).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-            if long { Button(whole ? "Show less" : "Show the whole message") { whole.toggle() }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.undertone) }
+            if long { Button(whole ? "Show less" : "Show the whole message") { whole.toggle() }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.aqua) }
         }
     }
 

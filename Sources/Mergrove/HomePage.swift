@@ -24,26 +24,20 @@ struct HomePage: View {
                                 Button("Done") { store.stopEditingPins() }.buttonStyle(Solid(primary: true)).keyboardShortcut(.defaultAction)
                                     .background { Button("Done") { store.stopEditingPins() }.keyboardShortcut(.cancelAction).hidden().accessibilityHidden(true) }
                             } else {
-                                Button("Edit") { store.editPins() }.buttonStyle(Solid()).help("Rearrange pins and give them colors")
+                                Button("Edit") { store.editPins() }.buttonStyle(Solid()).help("Rearrange or unpin")
                             }
                         }
                         .padding(.leading, 12)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 235, maximum: 380), spacing: 10, alignment: .top)], spacing: 10) {
-                            let open = reorder.id == nil ? store.chosenPlace : reorder.openPlace
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 235, maximum: 380), spacing: 8)], spacing: 6) {
                             ForEach(Array(store.cards.enumerated()), id: \.element.id) { i, repo in
-                                VStack(spacing: 0) {
-                                    RepoCard(repo: repo, reorder: reorder, place: i)
-                                        .modifier(Movable(id: repo.id, index: i, reorder: reorder))
-                                    if i == open { ColorDots(id: repo.id).opacity(reorder.id == nil ? 1 : 0).transition(.opacity) }
-                                }
-                                .zIndex(reorder.id == repo.id ? 1 : 0)
+                                PinTile(repo: repo, reorder: reorder, place: i).modifier(Movable(id: repo.id, index: i, reorder: reorder))
                             }
                             if store.editingPins {
                                 Button { store.show(.repos) } label: {
                                     HStack(spacing: 9) { Image(systemName: "plus").font(.system(size: 13, weight: .medium)); Text("Add a repository").font(.strong13) }
-                                        .foregroundStyle(Palette.lichen).frame(maxWidth: .infinity).frame(height: 72)
-                                        .overlay { RoundedRectangle(cornerRadius: 17, style: .continuous).strokeBorder(Palette.rule, lineWidth: 1) }
-                                        .contentShape(.rect(cornerRadius: 17))
+                                        .foregroundStyle(Palette.lichen).frame(maxWidth: .infinity).frame(height: 52)
+                                        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.track, lineWidth: 1) }
+                                        .contentShape(.rect(cornerRadius: 10))
                                 }
                                 .buttonStyle(Press()).transition(.opacity)
                             }
@@ -57,9 +51,9 @@ struct HomePage: View {
                         .onChange(of: store.editingPins, initial: true) { focused = store.editingPins }
                     }
                 }
-                Line(light: 0.5)
+                Line()
                 let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 37)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
-                layout { work; if !wide { Line() }; unread }.overlay { if wide { Line(vertical: true, light: 0).padding(.top, -24) } }
+                layout { work; if !wide { Line() }; unread }.overlay { if wide { Line(vertical: true).padding(.top, -24) } }
             }
             .onGeometryChange(for: Bool.self) { $0.size.width > 880 } action: { wide = $0 }
             .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 30)
@@ -67,7 +61,7 @@ struct HomePage: View {
         }
     }
 
-    /// Arrow keys choose a card while editing; with Option held they move it.
+    /// Arrow keys choose a pin while editing; with Option held they move it.
     private func step(_ key: KeyEquivalent, moving: Bool) {
         guard let now = store.chosenPlace, let first = reorder.slots[0] else { return }
         let columns = max(1, store.pinned.indices.count { reorder.slots[$0]?.minY == first.minY })
@@ -92,8 +86,8 @@ struct HomePage: View {
             if store.unread.isEmpty { note(store.listsLoaded ? "All caught up" : "Loading") }
             ForEach(store.unread.prefix(6)) { item in
                 Row(height: 52) { store.show(.inbox); store.read(item) } content: {
-                    KindGlyph(isPullRequest: item.isPullRequest)
-                    TwoLines(title: item.title, detail: "\(item.repo.repoName), \(item.reason.lowercasedFirst)", dimmed: false)
+                    InboxGlyph(item: item)
+                    InboxLines(item: item, detail: item.repo.repoName)
                     Spacer(minLength: 8)
                     Text(Format.ago(item.date)).font(.small).foregroundStyle(Palette.lichen)
                 }
@@ -114,73 +108,65 @@ struct HomePage: View {
 extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
     func trimmingSuffix(_ end: String) -> String { hasSuffix(end) ? String(dropLast(end.count)) : self }
-    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }
 
-struct RepoCard: View {
+/// A pinned repository: its name, and how its latest run is doing. The ring sits right above the icons of the lists below.
+struct PinTile: View {
     @Environment(Store.self) private var store
     @State private var hovering = false
     let repo: Repo, reorder: Reorder, place: Int
 
     var body: some View {
-        let running = repo.run?.phase == .running, failed = repo.run?.phase == .failed
-        let color = store.badge(repo.id) ?? .phthalo
-        Button { if !reorder.swallowsClick { if store.editingPins { store.choosePin(repo.id) } else { store.open(.repo(repo.id)) } } } label: {
-            HStack(spacing: 13) {
-                Ring(repo.run?.arcs ?? [], size: 34, ink: color.ink)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 5) {
-                        Text(store.cardTitle(repo)).font(.system(size: 14.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                        if repo.isPrivate {
-                            Image(systemName: "lock.fill").font(.system(size: 8.5)).opacity(0.8).accessibilityLabel("Private")
+        let phase = repo.run?.phase, editing = store.editingPins, held = reorder.id == repo.id || store.chosenPlace == place
+        Button { if !reorder.swallowsClick { if editing { store.choosePin(repo.id) } else { store.open(.repo(repo.id)) } } } label: {
+            HStack(spacing: 10) {
+                Ring(repo.run?.arcs ?? [], size: 18)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 5) {
+                            Text(store.cardTitle(repo)).font(.strong13).foregroundStyle(Palette.mist).lineLimit(1).truncationMode(.middle)
+                            if repo.isPrivate { Image(systemName: "lock.fill").font(.system(size: 8.5)).accessibilityLabel("Private") }
                         }
-                        Spacer(minLength: 6)
-                        if repo.pullRequests > 0, !store.editingPins {
-                            HStack(spacing: 4) { PullRequestGlyph(); Text(repo.pullRequests, format: .number.notation(.compactName)).monospacedDigit() }
-                                .font(.small).fixedSize()
-                                .accessibilityElement().accessibilityLabel("\(repo.pullRequests) open pull requests")
+                        if repo.pullRequests > 0, !editing {
+                            HStack(spacing: 3) { PullRequestGlyph().scaleEffect(0.85); Text(repo.pullRequests, format: .number.notation(.compactName)).monospacedDigit() }
+                                .fixedSize().accessibilityElement().accessibilityLabel("\(repo.pullRequests) open pull requests")
                         }
                     }
-                    // Only running cards need a clock.
-                    TimelineView(.periodic(from: .now, by: running ? 1 : 30)) { time in
+                    // Only running ones need a clock.
+                    TimelineView(.periodic(from: .now, by: phase == .running ? 1 : 30)) { time in
                         let line = status(time.date)
-                        Text(line).font(.system(size: 12, weight: failed ? .medium : .regular)).monospacedDigit().lineLimit(1)
-                            .contentTransition(.numericText()).animation(.smooth, value: line)
-                            .foregroundStyle(failed ? Palette.alarm : color.ink)
-                            // The pill reaches outside the text, so the line sits where it does on every other card.
-                            .background { if failed { Capsule().fill(.white).padding(.horizontal, -7).padding(.vertical, -2) } }
-                            .padding(.leading, failed ? 7 : 0)
+                        Text(line).monospacedDigit().lineLimit(1).contentTransition(.numericText()).animation(.smooth, value: line)
+                            .foregroundStyle(phase == .failed ? Palette.red : phase == .running ? Palette.aqua : Palette.lichen)
                     }
                 }
+                Spacer(minLength: 0)
             }
-            .padding(.trailing, store.editingPins ? 30 : 0)
-            .foregroundStyle(color.ink).padding(.horizontal, 15).frame(height: 72)
-            .background(color.fill, in: .rect(cornerRadius: 17, style: .continuous))
-            .brightness(hovering ? 0.05 : 0)
-            .contentShape(.rect(cornerRadius: 17))
+            .font(.small).foregroundStyle(Palette.lichen)
+            .padding(.leading, 12).padding(.trailing, editing ? 40 : 12).frame(height: 52)
+            // While you arrange them they are pieces to pick up. Otherwise there is nothing around them.
+            .background(held ? Palette.raised : editing || hovering ? Palette.surface : .clear, in: .rect(cornerRadius: 10))
+            .contentShape(.rect(cornerRadius: 10))
         }
         .buttonStyle(Press())
         .overlay(alignment: .trailing) {
-            if store.editingPins {
-                // Letting go of a dragged card on this button isn't a click on it.
+            if editing {
+                // Letting go of a dragged one on this button isn't a click on it.
                 Button { if !reorder.swallowsClick { withAnimation(.smooth(duration: 0.28)) { store.togglePin(repo.id) } } } label: {
-                    Image(systemName: "xmark").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(color.ink)
-                        .frame(width: 22, height: 22).background(color.ink.opacity(0.16), in: .circle)
+                    Image(systemName: "xmark").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Palette.mist)
+                        .frame(width: 22, height: 22).background(Palette.track, in: .circle)
                         .modifier(Jiggle(place: place)).padding(11).contentShape(.circle)
                 }
                 .buttonStyle(Press()).help("Unpin").accessibilityLabel("Unpin \(repo.name)").transition(.opacity)
             }
         }
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: hovering)
+        .animation(.easeOut(duration: 0.12), value: hovering)
         .contextMenu {
             if let run = repo.run, run.phase == .failed, repo.canWrite {
                 Button("Run Failed Jobs Again") { Task { if let problem = await store.rerun(repo.id, run.id) { store.say(problem, passed: false) } } }
             }
             if let run = repo.run { Button("Show Latest Run") { store.open(.run(repo.id, run.id)) } }
             Button("Show Pull Requests") { store.open(.repo(repo.id, .pulls)) }
-            Divider()
-            ColorPalette(id: repo.id)
             Divider()
             Button("Edit Pins") { store.editPins(repo.id) }
             Button("Unpin") { store.togglePin(repo.id) }
@@ -213,9 +199,9 @@ struct Solid: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.strong13).lineLimit(1).fixedSize().foregroundStyle(primary ? .white : Palette.mist)
+        configuration.label.font(.strong13).lineLimit(1).fixedSize().foregroundStyle(primary ? Palette.onDeep : Palette.mist)
             .padding(.horizontal, 14).frame(height: 28)
-            .background(primary ? PinColor.phthalo.color : Palette.line, in: .capsule).contentShape(.capsule)
+            .background(primary ? Palette.deep : Palette.raised, in: .capsule).contentShape(.capsule)
             .brightness(configuration.isPressed ? -0.06 : hovering && enabled ? 0.07 : 0).opacity(enabled ? 1 : 0.45)
             .onHover { hovering = $0 }.animation(.easeOut(duration: 0.12), value: hovering)
     }
@@ -223,19 +209,48 @@ struct Solid: ButtonStyle {
 
 struct KindGlyph: View {
     let isPullRequest: Bool
-    var color = Palette.lichen
+    /// Notifications don't say how things stand, so those stay grey.
+    var state: ThreadState?
     var body: some View {
-        Group { if isPullRequest { PullRequestGlyph() } else { Image(systemName: "smallcircle.filled.circle").accessibilityHidden(true) } }
-            .foregroundStyle(color).frame(width: 18)
+        Group { if state == .merged { MergeGlyph() } else if isPullRequest { PullRequestGlyph() } else { Image(systemName: "smallcircle.filled.circle").accessibilityHidden(true) } }
+            .foregroundStyle(state?.color(isPullRequest: isPullRequest) ?? Palette.lichen).frame(width: 18)
+    }
+}
+
+/// What a notification is about.
+struct InboxGlyph: View {
+    let item: InboxItem
+    var body: some View {
+        switch item.target {
+        case .release: Image(systemName: "tag").foregroundStyle(Palette.lichen).frame(width: 18).accessibilityHidden(true)
+        case .repo(_, .runs, _): Image(systemName: TabIcon.runs.symbol).foregroundStyle(Palette.lichen).frame(width: 18).accessibilityHidden(true)
+        default: KindGlyph(isPullRequest: item.isPullRequest)
+        }
+    }
+}
+
+/// A notification's title and why you got it, which stands out when it is up to you.
+struct InboxLines: View {
+    let item: InboxItem, detail: String
+    var dimmed = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(item.title).font(.body13).foregroundStyle(dimmed ? Palette.lichen : Palette.mist)
+            HStack(spacing: 8) {
+                Text(item.reason).foregroundStyle(item.isUpToYou ? Palette.amber : Palette.lichen).layoutPriority(1)
+                Text(detail).foregroundStyle(Palette.lichen)
+            }
+            .font(.small)
+        }
+        .lineLimit(1)
     }
 }
 
 struct TwoLines: View {
     let title: String, detail: String
-    var dimmed = false
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.body13).foregroundStyle(dimmed ? Palette.lichen : Palette.mist).lineLimit(1)
+            Text(title).font(.body13).foregroundStyle(Palette.mist).lineLimit(1)
             Text(detail).font(.small).foregroundStyle(Palette.lichen).lineLimit(1)
         }
     }
@@ -249,7 +264,7 @@ struct ThreadRow: View {
 
     var body: some View {
         Row(height: 52) { store.open(.thread(thread.repo, thread.number)) } content: {
-            KindGlyph(isPullRequest: thread.isPullRequest, color: thread.state.color)
+            KindGlyph(isPullRequest: thread.isPullRequest, state: thread.state)
             VStack(alignment: .leading, spacing: 3) {
                 Text(thread.title).font(.body13).foregroundStyle(Palette.mist).lineLimit(1)
                 HStack(spacing: 10) {
@@ -277,14 +292,17 @@ struct ThreadRow: View {
     }
     private var review: Text {
         switch thread.review {
-        case .approved: Text("Approved").foregroundStyle(Palette.undertone)
-        case .changesRequested: Text("Changes requested").foregroundStyle(Palette.oxide)
-        case .needed: Text("Needs a review")
+        case .approved: Text("Approved").foregroundStyle(Palette.green)
+        case .changesRequested: Text("Changes requested").foregroundStyle(Palette.red)
+        case .needed: Text("Needs a review").foregroundStyle(Palette.amber)
         case .none: Text("No review yet")
         }
     }
 }
 
 extension ThreadState {
-    var color: Color { switch self { case .open, .merged: Palette.undertone; case .draft: Palette.lichen; case .closed: Palette.oxide } }
+    /// A closed issue is done with. A closed pull request was turned down.
+    func color(isPullRequest: Bool) -> Color {
+        switch self { case .open: Palette.green; case .merged: Palette.merged; case .draft: Palette.lichen; case .closed: isPullRequest ? Palette.red : Palette.lichen }
+    }
 }

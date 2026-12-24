@@ -32,7 +32,7 @@ struct RepoPage: View {
                                 Ring(run.arcs, size: 18)
                                 Text(run.phase.isActive ? "\(run.workflow) is running" : "\(run.workflow) \(run.phase.spoken.lowercased())").font(.small).lineLimit(1)
                             }
-                            .foregroundStyle(run.phase == .failed ? Palette.oxide : Palette.lichen)
+                            .foregroundStyle(run.phase == .failed ? Palette.red : Palette.lichen)
                             .padding(.leading, 7).padding(.trailing, 12).padding(.vertical, 6)
                             .background(Palette.surface, in: .capsule).contentShape(.capsule)
                         }
@@ -52,7 +52,7 @@ struct RepoPage: View {
             }
             .padding(.horizontal, 30).padding(.top, 16).padding(.bottom, 12)
             .frame(maxWidth: 1040).frame(maxWidth: .infinity)
-            Line(light: 0.2)
+            Line()
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .onAppear { store.loadCounts() }
@@ -140,7 +140,7 @@ private struct FileView: View {
                 Button("\(repo.repoName)\(ref == "HEAD" ? "" : " at \(ref.prefix(12))")") { store.open(.repo(repo, .code, ref: ref)) }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.lichen)
             }
             .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 14)
-            Line(light: 0.2)
+            Line()
             CodeBrowser(repo: repo, ref: ref, folder: path.split(separator: "/").dropLast().joined(separator: "/"), file: path)
         }
     }
@@ -177,7 +177,7 @@ struct CodeBrowser: View {
                 .onAppear { if let file, entries.contains(where: { $0.path == file && $0.isFolder }) { folder = file; self.file = nil } }
             }
             .frame(width: 270)
-            Line(vertical: true, light: 0)
+            Line(vertical: true)
             Group {
                 if let file {
                     Loaded("file/\(repo)/\(ref)/\(file)") { try await store.code(repo, file, ref: ref) } content: { viewer(file, $0) }

@@ -16,17 +16,15 @@ extension Run {
     }
 }
 
-/// The app's one status mark, used at every size: on cards, in lists and in page headers.
+/// The app's one status mark, used at every size: in lists, beside pins and in page headers.
 struct Ring: View {
     let arcs: [Arc]
     var size: CGFloat = 28
     /// Off when something else sits in the middle.
     var showsSymbol = true
-    /// The one color to draw in when the ring sits on a colored card.
-    var ink: Color?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(_ arcs: [Arc], size: CGFloat = 28, showsSymbol: Bool = true, ink: Color? = nil) { self.arcs = arcs; self.size = size; self.showsSymbol = showsSymbol; self.ink = ink }
+    init(_ arcs: [Arc], size: CGFloat = 28, showsSymbol: Bool = true) { self.arcs = arcs; self.size = size; self.showsSymbol = showsSymbol }
     init(_ phase: Phase?, size: CGFloat = 28) {
         self.init(phase.map { [Arc(phase: $0, progress: $0 == .running ? 0.35 : $0 == .waiting ? 0 : 1)] } ?? [], size: size)
     }
@@ -49,10 +47,10 @@ struct Ring: View {
             }
             .rotationEffect(.degrees(-90))
             // Too small for a symbol, but failure shouldn't rest on color alone.
-            if size < 20, overall == .failed { Circle().fill(Palette.oxide).frame(width: size * 0.3, height: size * 0.3) }
+            if size < 20, overall == .failed { Circle().fill(Palette.red).frame(width: size * 0.3, height: size * 0.3) }
             if showsSymbol, size >= 20, let symbol {
                 Image(systemName: symbol).font(.system(size: size * 0.34, weight: .medium))
-                    .foregroundStyle(ink ?? (overall == .failed ? Palette.oxide : Palette.mist))
+                    .foregroundStyle(overall == .failed ? Palette.red : Palette.mist)
                     .contentTransition(.symbolEffect(.replace))
             }
         }
@@ -69,14 +67,12 @@ struct Ring: View {
         let slot = 1 / Double(arcs.count), gap = min(0.022, slot * 0.3)
         return (Double(i) * slot + gap / 2)...(Double(i + 1) * slot - gap / 2)
     }
-    private var track: Color { ink?.opacity(0.28) ?? Palette.line }
+    private var track: Color { Palette.track }
     private func color(_ phase: Phase) -> Color {
-        // In one color, the job that broke stands out by the others stepping back.
-        if let ink { return overall == .failed && phase != .failed ? ink.opacity(0.45) : ink }
-        return switch phase {
-        case .running, .waiting: Palette.undertone
-        case .passed: Palette.undertone.opacity(0.8)
-        case .failed: Palette.oxide
+        switch phase {
+        case .running, .waiting: Palette.aqua
+        case .passed: Palette.green
+        case .failed: Palette.red
         case .skipped, .cancelled, .blocked: Palette.lichen.opacity(0.5)
         }
     }

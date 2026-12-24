@@ -18,8 +18,7 @@ final class Store {
     private(set) var order: [String] = []
     private(set) var sharedOrder: [String] = []
     private(set) var pinned: [String] = []
-    private(set) var colors: [String: PinColor] = [:]
-    /// While pins are being edited, the cards on Home can be colored and unpinned, and a click chooses one.
+    /// While pins are being edited, the ones on Home can be moved and unpinned, and a click chooses one.
     private(set) var editingPins = false
     private(set) var chosenPin: String?
     let downloads = Downloads()
@@ -91,7 +90,6 @@ final class Store {
         ready = client != nil
         demo = env["MERGROVE_DEMO"] == "1"
         editingPins = env["MERGROVE_EDIT"] == "1"
-        if !demo { colors = (defaults.dictionary(forKey: "pinColors") as? [String: String] ?? [:]).compactMapValues(PinColor.init) }
         testPins = env["MERGROVE_PINS"]?.split(separator: ",").map(String.init)
         page = env["MERGROVE_PAGE"].flatMap { name in Page.allCases.first { "\($0)" == name } } ?? .home
         if let link = env["MERGROVE_OPEN"].flatMap(URL.init), let route = Route(link: link) { path = [route] }
@@ -101,8 +99,6 @@ final class Store {
             if repo.owner == "sample-user" { order.append(repo.id) } else { sharedOrder.append(repo.id) }
         }
         pinned = DemoFeed.repos(.now).prefix(6).map(\.id)
-        colors = ["northwind/atlas-api": .sky, "northwind/storefront": .ochre, "northwind/ledger": .rose, "sample-user/tidepool": .moss]
-        fillColors()
         demoRuns = DemoFeed.runs(.now)
         inbox = DemoFeed.inbox(.now)
         listsLoaded = true
@@ -322,11 +318,8 @@ final class Store {
             forget()
             account = login
             // Put aside, not thrown away: they are back when the first person signs in again.
-            for key in ["pins", "pinColors"] {
-                defaults.set(defaults.object(forKey: key), forKey: "\(key) of \(last)")
-                defaults.set(defaults.object(forKey: "\(key) of \(login)"), forKey: key)
-            }
-            colors = (defaults.dictionary(forKey: "pinColors") as? [String: String] ?? [:]).compactMapValues(PinColor.init)
+            defaults.set(defaults.object(forKey: "pins"), forKey: "pins of \(last)")
+            defaults.set(defaults.object(forKey: "pins of \(login)"), forKey: "pins")
         }
         defaults.set(login, forKey: "account")
     }
@@ -338,7 +331,7 @@ final class Store {
 
     // MARK: Pins
 
-    /// The place of the card whose colors are showing, while pins are being edited.
+    /// The place of the pin the arrow keys move from, while pins are being edited.
     var chosenPlace: Int? { editingPins ? pinned.firstIndex { $0 == chosenPin } ?? pinned.indices.first : nil }
     func editPins(_ id: String? = nil) {
         if page != .home || !path.isEmpty { show(.home) }
@@ -360,32 +353,14 @@ final class Store {
         pinned.insert(pinned.remove(at: from), at: place)
         pinsChanged()
     }
-    func setColor(_ color: PinColor, for id: String) {
-        colors[id] = color
-        saveColors()
-    }
-    private func saveColors() {
-        if !demo, testPins == nil { defaults.set(colors.mapValues(\.rawValue), forKey: "pinColors") }
-    }
-    /// The color of a repository that is pinned; unpinning hides it, and pinning again brings it back.
-    func badge(_ id: String) -> PinColor? { isPinned(id) ? colors[id] : nil }
     /// Your repository that someone else forked. GitHub lets you into forks of private ones, so they are among the shared.
     func original(of repo: Repo) -> String? { repo.parent.flatMap { order.contains($0) && !order.contains(repo.id) ? $0 : nil } }
     func kind(_ id: String) -> Bullet.Kind {
         order.contains(id) ? .yours : repos[id].flatMap(original) != nil ? .copy : .theirs
     }
-    /// Gives pins without a color the one used least so far.
-    private func fillColors() {
-        for id in pinned where colors[id] == nil {
-            let used = pinned.compactMap { colors[$0] }
-            colors[id] = PinColor.allCases.min { a, b in used.count { $0 == a } < used.count { $0 == b } }
-        }
-    }
     private func pinsChanged() {
         // Nobody asks about an unpinned one any more, so nothing would clear its failure.
         failures = failures.filter { if case .runs(let id) = $0.key { pinned.contains(id) } else { true } }
-        fillColors()
-        saveColors()
         refreshDetails = true
         if !demo, testPins == nil { defaults.set(pinned, forKey: "pins") }
     }
@@ -650,7 +625,6 @@ final class Store {
         guard !ready else { return }
         let profile = mine.pins
         pinned = testPins ?? defaults.stringArray(forKey: "pins") ?? (profile.isEmpty ? Array(order.prefix(6)) : profile)
-        fillColors()
     }
 
     /// All pages of a repository list, up to a thousand.

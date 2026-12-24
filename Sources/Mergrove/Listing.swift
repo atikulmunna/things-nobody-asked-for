@@ -27,9 +27,9 @@ struct MoreRow<Item: Identifiable & Sendable>: View {
 
     var body: some View {
         Row(height: 44) { if !loading { more() } } content: {
-            Group { if loading { ProgressView().controlSize(.mini) } else { Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.undertone) } }
+            Group { if loading { ProgressView().controlSize(.mini) } else { Image(systemName: "chevron.down").font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.aqua) } }
                 .frame(width: 18).accessibilityHidden(true)
-            Text("Show more").foregroundStyle(Palette.undertone)
+            Text("Show more").foregroundStyle(Palette.aqua)
             Text(shown).font(.small).foregroundStyle(Palette.lichen).monospacedDigit()
         }
     }

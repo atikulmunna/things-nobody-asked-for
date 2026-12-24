@@ -88,12 +88,39 @@ import Testing
     }
 
     @Test @MainActor func everyColorIsReadable() {
-        func light(_ c: Color.Resolved) -> Double { 0.2126 * Double(c.linearRed) + 0.7152 * Double(c.linearGreen) + 0.0722 * Double(c.linearBlue) }
         let plain = EnvironmentValues()
-        // On black, on a code block, and on the added and removed lines of a diff.
-        for (back, share) in [(Color.black, 1.0), (Palette.surface, 1), (Palette.phthalo, 0.65), (Palette.oxideDeep, 0.8)] {
-            let behind = light(back.mix(with: .black, by: 1 - share).resolve(in: plain))
-            for kind in Paint.Kind.allCases { #expect((light(kind.color.resolve(in: plain)) + 0.05) / (behind + 0.05) >= 4.5, "\(kind) on \(back)") }
+        func light(_ color: Color) -> Double { let c = color.resolve(in: plain); return 0.2126 * Double(c.linearRed) + 0.7152 * Double(c.linearGreen) + 0.0722 * Double(c.linearBlue) }
+        func check(_ name: String, _ ink: Color, on back: Color, _ place: String) {
+            let a = light(ink), b = light(back)
+            #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 4.5, "\(name) on \(place)")
         }
+        let code = [("a page", Palette.base), ("a panel", Palette.surface), ("an added line", Palette.added), ("a removed line", Palette.removed)]
+        for (place, back) in code {
+            for kind in Paint.Kind.allCases { check("\(kind)", kind.color, on: back, place) }
+            check("a line number", back.mix(with: Palette.lichen, by: 0.85, in: .device), on: back, place)
+        }
+        // Lines that didn't change step back a little, but not out of sight.
+        for kind in Paint.Kind.allCases { check("\(kind) on an unchanged line", Palette.base.mix(with: kind.color, by: 0.8, in: .device), on: Palette.base, "a page") }
+        let words = [("text", Palette.mist), ("quiet text", Palette.lichen), ("aqua", Palette.aqua), ("green", Palette.green), ("merged", Palette.merged), ("amber", Palette.amber), ("red", Palette.red)]
+        for (place, back) in code + [("a selected row", Palette.raised)] { for (name, ink) in words { check(name, ink, on: back, place) } }
+        check("its name", Palette.onDeep, on: Palette.deep, "the main button")
+        for color in Diagrams.pigments { check("writing", Palette.base, on: Color(hex: color), "a chart's \(String(color, radix: 16))") }
+    }
+
+    @Test func colorsSayHowThingsStand() {
+        #expect(ThreadState.open.color(isPullRequest: true) == Palette.green && ThreadState.open.color(isPullRequest: false) == Palette.green)
+        #expect(ThreadState.merged.color(isPullRequest: true) == Palette.merged && ThreadState.draft.color(isPullRequest: true) == Palette.lichen)
+        // Turning a pull request down is bad news. Closing an issue isn't.
+        #expect(ThreadState.closed.color(isPullRequest: true) == Palette.red && ThreadState.closed.color(isPullRequest: false) == Palette.lichen)
+    }
+    @Test func whatIsUpToYouStandsOut() throws {
+        func item(_ reason: String) throws -> InboxItem {
+            let json = #"{"id":"1","reason":"\#(reason)","updated_at":"2026-12-24T10:00:00Z","subject":{"title":"A","url":null,"type":"Issue"},"repository":{"full_name":"a/b"}}"#
+            let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase; decoder.dateDecodingStrategy = .iso8601
+            return try decoder.decode(API.Thread.self, from: Data(json.utf8)).model
+        }
+        let asked = try item("review_requested"), reply = try item("comment")
+        #expect(asked.isUpToYou && asked.reason == "Review requested")
+        #expect(!reply.isUpToYou && reply.reason == "New reply")
     }
 }

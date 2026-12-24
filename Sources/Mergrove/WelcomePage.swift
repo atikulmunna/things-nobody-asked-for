@@ -22,7 +22,7 @@ struct WelcomePage: View {
         VStack(spacing: 0) {
             Text("Sign in to Mergrove").font(.pageTitle).foregroundStyle(Palette.mist)
             Text("Your repositories, reviews and workflow runs in one place").font(.body13).foregroundStyle(Palette.lichen).padding(.top, 6)
-            if let note { Text(note).font(.small).foregroundStyle(Palette.oxide).textSelection(.enabled).padding(.top, 14) }
+            if let note { Text(note).font(.small).foregroundStyle(Palette.red).textSelection(.enabled).padding(.top, 14) }
             if store.canSignIn {
                 Button(store.signingIn == .asking ? "Asking GitHub" : "Sign in with GitHub") { store.signIn() }
                     .buttonStyle(Solid(primary: true)).keyboardShortcut(.defaultAction).disabled(store.signingIn == .asking).padding(.top, 22)
@@ -43,7 +43,7 @@ struct WelcomePage: View {
     private func waiting(_ code: GitHubSignIn.Code) -> some View {
         VStack(spacing: 0) {
             Text("Enter this code on GitHub").font(.pageTitle).foregroundStyle(Palette.mist)
-            Text(code.userCode).font(.system(size: 34, weight: .medium, design: .monospaced)).tracking(3).foregroundStyle(Palette.undertone).textSelection(.enabled)
+            Text(code.userCode).font(.system(size: 34, weight: .medium, design: .monospaced)).tracking(3).foregroundStyle(Palette.aqua).textSelection(.enabled)
                 .padding(.vertical, 18).accessibilityLabel(code.userCode.map(String.init).joined(separator: " "))
             Button("Copy code and open GitHub") {
                 NSPasteboard.general.clearContents()

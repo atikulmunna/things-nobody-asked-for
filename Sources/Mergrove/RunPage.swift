@@ -13,7 +13,7 @@ struct RunPage: View {
             let job = run.jobs.first { $0.id == picked } ?? run.jobs.first { $0.phase == .failed } ?? run.jobs.first { $0.phase == .running } ?? run.jobs.first
             VStack(alignment: .leading, spacing: 0) {
                 header(run).padding(.horizontal, 30).padding(.top, 16).padding(.bottom, 16)
-                Line(light: 0.2)
+                Line()
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
                         ScrollView {
@@ -24,7 +24,7 @@ struct RunPage: View {
                         if !run.artifacts.isEmpty { Line(); ArtifactList(repo: repo, files: run.artifacts) }
                     }
                     .frame(width: 330)
-                    Line(vertical: true, light: 0)
+                    Line(vertical: true)
                     Group { if let job { log(job) } else { Empty(text: "This run has no jobs yet") } }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
             }
@@ -38,11 +38,11 @@ struct RunPage: View {
                 Text(run.title ?? run.workflow).font(.pageTitle).foregroundStyle(Palette.mist).lineLimit(2).textSelection(.enabled)
                 TimelineView(.periodic(from: .now, by: run.phase == .running ? 1 : 60)) { time in
                     let words = sentence(run, time.date)
-                    Text(words).font(.body13).monospacedDigit().foregroundStyle(run.phase == .failed ? Palette.oxide : Palette.lichen)
+                    Text(words).font(.body13).monospacedDigit().foregroundStyle(run.phase == .failed ? Palette.red : Palette.lichen)
                         .contentTransition(.numericText()).animation(.smooth, value: words)
                 }
                 Text("\(run.workflow), run \(String(run.number)) on \(run.branch)").font(.small).foregroundStyle(Palette.lichen).lineLimit(1)
-                if let problem { Text(problem).font(.small).foregroundStyle(Palette.oxide) }
+                if let problem { Text(problem).font(.small).foregroundStyle(Palette.red) }
             }
             Spacer(minLength: 12)
             if run.phase == .failed, store.repos[repo]?.canWrite == true {
@@ -76,9 +76,9 @@ struct RunPage: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(job.steps.filter { $0.phase != .skipped }) { step in
                         HStack(spacing: 9) {
-                            Circle().fill(step.phase == .failed ? Palette.oxide : step.phase.isActive ? (step.phase == .running ? Palette.undertone : Palette.line) : Palette.lichen.opacity(0.6))
+                            Circle().fill(step.phase == .failed ? Palette.red : step.phase.isActive ? (step.phase == .running ? Palette.aqua : Palette.track) : Palette.lichen.opacity(0.6))
                                 .frame(width: 5, height: 5).accessibilityLabel(step.phase.spoken)
-                            Text(step.name).foregroundStyle(step.phase == .failed ? Palette.oxide : step.phase == .running ? Palette.mist : Palette.lichen).lineLimit(1)
+                            Text(step.name).foregroundStyle(step.phase == .failed ? Palette.red : step.phase == .running ? Palette.mist : Palette.lichen).lineLimit(1)
                             Spacer(minLength: 8)
                             time(step.phase, step.started, step.finished)
                         }

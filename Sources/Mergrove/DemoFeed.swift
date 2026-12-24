@@ -78,10 +78,10 @@ enum DemoFeed {
     }
 
     static func inbox(_ now: Date) -> [InboxItem] {
-        [("Move checkout to the new form", "northwind/storefront", "Your review was requested", 400.0, true),
+        [("Move checkout to the new form", "northwind/storefront", "Review requested", 400.0, true),
          ("Drop the old cart cookie", "northwind/storefront", "New reply", 5200, true),
-         ("Tiles flicker when zooming quickly", "northwind/atlas-api", "You were mentioned", 2900, false),
+         ("Tiles flicker when zooming quickly", "northwind/atlas-api", "Mentioned", 2900, false),
          ("Totals differ by one cent on refunds", "northwind/ledger", "Assigned to you", 7800, false)]
-            .map { InboxItem(id: $0.0, isPullRequest: $0.4, title: $0.0, repo: $0.1, reason: $0.2, date: now - $0.3, target: .thread($0.1, 1)) }
+            .map { InboxItem(id: $0.0, isPullRequest: $0.4, title: $0.0, repo: $0.1, reason: $0.2, date: now - $0.3, target: .thread($0.1, 1), isUpToYou: $0.2 != "New reply" && $0.2 != "Mentioned") }
     }
 }

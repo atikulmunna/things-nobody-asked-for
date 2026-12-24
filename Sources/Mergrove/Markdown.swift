@@ -142,7 +142,7 @@ enum Markdown {
         for run in text.runs {
             guard let link = run.link else { continue }
             text[run.range].link = target(link, repo, folder, ref)
-            if text[run.range].link != nil { text[run.range].foregroundColor = Palette.undertone }
+            if text[run.range].link != nil { text[run.range].foregroundColor = Palette.aqua }
         }
         return text
     }
@@ -406,9 +406,9 @@ struct RemoteImage: View {
             } else if let image {
                 picture(image)
             } else if failed {
-                Link(link == nil ? "Picture: \(alt)" : alt, destination: link ?? url).foregroundStyle(Palette.undertone)
+                Link(link == nil ? "Picture: \(alt)" : alt, destination: link ?? url).foregroundStyle(Palette.aqua)
             } else if !trusted, !allowed {
-                Button("Show picture from \(url.host() ?? "another site")") { allowed = true }.buttonStyle(.plain).foregroundStyle(Palette.undertone)
+                Button("Show picture from \(url.host() ?? "another site")") { allowed = true }.buttonStyle(.plain).foregroundStyle(Palette.aqua)
             } else {
                 RoundedRectangle(cornerRadius: 8).fill(Palette.surface)
                     .frame(width: size.width > 0 ? min(size.width, limit.width) : inCell ? 64 : 240, height: size.height > 0 ? min(size.height, limit.height) : inCell ? min(max(size.width, 64), limit.width) : 90)
@@ -492,7 +492,7 @@ struct Avatar: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(Palette.phthalo)
+            Circle().fill(Palette.raised)
             if let image { Image(nsImage: image).resizable().scaledToFill() }
             else { Text((person?.login.first ?? "?").uppercased()).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(Palette.lichen) }
         }

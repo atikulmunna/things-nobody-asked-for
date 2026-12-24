@@ -4,16 +4,16 @@ import SwiftUI
 struct Paint: Equatable, Sendable {
     enum Kind: CaseIterable, Sendable {
         case keyword, string, number, comment, type, call, key
-        /// Green stays the lead; the others are warm or cool enough to tell apart, also on the green and red of a diff.
+        /// The same colors as in Umbra, clear on the green and red of a diff as well.
         var color: Color {
             switch self {
-            case .keyword: Palette.undertone
-            case .string: Color(hex: 0xEBCB8B)
-            case .number: Color(hex: 0xFFA585)
-            case .comment: Color(hex: 0x8BA597)
-            case .type: Color(hex: 0x7FD6E8)
-            case .call: Color(hex: 0xCBE38A)
-            case .key: Color(hex: 0x9CC9F5)
+            case .keyword: Color(hex: 0xA594FF)
+            case .string: Color(hex: 0x8CE0A0)
+            case .number: Color(hex: 0xFFB070)
+            case .comment: Color(hex: 0x9899AA)
+            case .type: Color(hex: 0xFFD479)
+            case .call: Color(hex: 0x8FD3E6)
+            case .key: Color(hex: 0xA9C7F0)
             }
         }
     }

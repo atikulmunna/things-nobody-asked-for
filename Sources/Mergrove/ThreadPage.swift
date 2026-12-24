@@ -16,7 +16,7 @@ struct ThreadPage: View {
         Loaded("thread/\(repo)/\(number)", amount: comments, every: { $0.checks.contains { $0.phase.isActive } ? 15 : $0.isOpen && $0.canMerge && $0.mergeStatus == "UNKNOWN" ? 4 : nil }) { try await store.thread(repo, number, comments: comments > 0 ? comments : store.known("thread/\(repo)/\(number)")) } content: { thread in
             VStack(alignment: .leading, spacing: 0) {
                 header(thread).padding(.horizontal, 30).padding(.top, 16).padding(.bottom, 14).frame(maxWidth: wide ? 1080 : 960, alignment: .leading).frame(maxWidth: .infinity)
-                Line(light: 0.2)
+                Line()
                 Group {
                 switch part {
                 case .talk: conversation(thread)
@@ -37,11 +37,11 @@ struct ThreadPage: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(thread.title).font(.pageTitle).foregroundStyle(Palette.mist).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
-                KindGlyph(isPullRequest: thread.isPullRequest, color: thread.state.color)
-                Text(thread.state.word).foregroundStyle(thread.state.color).fontWeight(.medium)
+                KindGlyph(isPullRequest: thread.isPullRequest, state: thread.state)
+                Text(thread.state.word).foregroundStyle(thread.state.color(isPullRequest: thread.isPullRequest)).fontWeight(.medium)
                 Button("\(repo.repoName) #\(String(number))") { store.open(.repo(repo)) }.buttonStyle(.plain).help("Show \(repo)")
                 if thread.isPullRequest {
-                    Text("\(thread.head) into \(thread.base)").lineLimit(1).truncationMode(.middle)
+                    Text("\(Text(thread.head).font(.system(size: 11.5, design: .monospaced))) into \(Text(thread.base).font(.system(size: 11.5, design: .monospaced)))").lineLimit(1).truncationMode(.middle)
                 }
             }
             .font(.small).foregroundStyle(Palette.lichen)
@@ -60,7 +60,7 @@ struct ThreadPage: View {
         HStack(alignment: .top, spacing: 0) {
             talk(thread)
             if wide {
-                Line(vertical: true, light: 0)
+                Line(vertical: true)
                 ScrollView { ThreadDetails(thread: thread, wide: true).padding(.leading, 24).padding(.trailing, 30).padding(.top, 20).padding(.bottom, 24) }.scrollIndicators(.never).fixedSize(horizontal: true, vertical: false)
             }
         }
@@ -158,8 +158,8 @@ struct RemarkView: View {
                 HStack(spacing: 6) {
                     Text(remark.author?.login ?? "Deleted account").font(.strong13).foregroundStyle(Palette.mist)
                     switch remark.verdict {
-                    case .approved: Text("approved this").foregroundStyle(Palette.undertone)
-                    case .changesRequested: Text("asked for changes").foregroundStyle(Palette.oxide)
+                    case .approved: Text("approved this").foregroundStyle(Palette.green)
+                    case .changesRequested: Text("asked for changes").foregroundStyle(Palette.red)
                     case nil: EmptyView()
                     }
                     Text(Format.ago(remark.date)).foregroundStyle(Palette.lichen)
@@ -218,11 +218,11 @@ struct ChangesView: View {
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .medium)).rotationEffect(.degrees(open ? 90 : 0)).foregroundStyle(Palette.lichen).frame(width: 14)
                 Text(file.previous.map { "\($0) to \(file.id)" } ?? file.id).font(.mono).foregroundStyle(Palette.mist).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 12)
-                if file.additions > 0 { Text("+\(file.additions)").foregroundStyle(Palette.undertone) }
-                if file.deletions > 0 { Text("−\(file.deletions)").foregroundStyle(Palette.oxide) }
+                if file.additions > 0 { Text("+\(file.additions)").foregroundStyle(Palette.green) }
+                if file.deletions > 0 { Text("−\(file.deletions)").foregroundStyle(Palette.red) }
             }
             .font(.small).monospacedDigit().padding(.horizontal, 12).frame(height: 36)
-            .background(Palette.surface, in: .rect(cornerRadius: 9)).padding(.vertical, 3).background(Palette.black).contentShape(.rect)
+            .background(Palette.surface, in: .rect(cornerRadius: 9)).padding(.vertical, 3).background(Palette.base).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityHint(open ? "Hides changes" : "Shows changes")
     }
@@ -238,16 +238,16 @@ struct DiffRow: View {
             } else {
                 number(line.old); number(line.new)
                 Text(line.kind == .added ? "+" : line.kind == .removed ? "−" : " ").frame(width: 18)
-                    .foregroundStyle(line.kind == .added ? Palette.undertone : Palette.oxide)
+                    .foregroundStyle(line.kind == .added ? Palette.green : Palette.red)
                 Text(line.text.isEmpty ? AttributedString(" ") : Syntax.colored(line.text, line.paint, strength: line.kind == .same ? 0.8 : 1)).foregroundStyle(Palette.mist.opacity(line.kind == .same ? 0.7 : 0.95))
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
         .font(.system(size: 11.5, design: .monospaced)).padding(.vertical, 1.5)
-        .background { Rectangle().fill(line.kind == .added ? Palette.phthalo.opacity(0.65) : line.kind == .removed ? Palette.oxideDeep.opacity(0.8) : .clear) }
+        .background { Rectangle().fill(line.kind == .added ? Palette.added : line.kind == .removed ? Palette.removed : .clear) }
     }
     private func number(_ n: Int?) -> some View {
-        Text(n.map(String.init) ?? "").foregroundStyle(Palette.lichen.opacity(0.55)).frame(width: 40, alignment: .trailing)
+        Text(n.map(String.init) ?? "").foregroundStyle(Palette.lichen.opacity(0.85)).frame(width: 40, alignment: .trailing)
     }
 }

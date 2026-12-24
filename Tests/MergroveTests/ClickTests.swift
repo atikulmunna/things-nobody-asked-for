@@ -40,34 +40,31 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ClickTests {
         send(.leftMouseUp, b.0, b.1, to: window); try await pause(0.4)
     }
 
-    // Four cards a row at this width, the first row's middle about 85 points down.
-    @Test func clickingACardOpensItsRepository() async throws {
+    // Four pins a row at this width, the first row's middle about 78 points down and the second's 136.
+    @Test func clickingAPinOpensItsRepository() async throws {
         let window = try await window(HomePage()); defer { window.close() }
-        try await click(150, 85, in: window)
+        try await click(150, 78, in: window)
         #expect(store.path == [.repo("northwind/atlas-api")])
     }
-    @Test func draggingACardMovesItWithoutOpeningIt() async throws {
+    @Test func draggingAPinMovesItWithoutOpeningIt() async throws {
         let window = try await window(HomePage()); defer { window.close() }
         let before = store.pinned
-        try await drag(from: (150, 85), to: (690, 85), in: window)
+        try await drag(from: (150, 78), to: (690, 78), in: window)
         #expect(store.pinned == [before[1], before[2], before[0]] + before[3...] && store.path.isEmpty)
-        try await click(150, 85, in: window)
+        try await click(150, 78, in: window)
         #expect(store.path == [.repo(before[1])])
     }
-    // While editing, the first card's colors are about 142 down and the second row's middle about 203.
-    @Test func editingHappensOnTheCards() async throws {
+    @Test func editingHappensOnThePins() async throws {
         let window = try await window(HomePage()); defer { window.close() }
         let before = store.pinned
         store.editPins(); try await pause(0.5)
         #expect(store.chosenPlace == 0)
-        try await click(115, 142, in: window)
-        #expect(store.badge(before[0]) == .rose)
-        try await click(400, 85, in: window)
+        try await click(400, 78, in: window)
         #expect(store.chosenPlace == 1 && store.path.isEmpty)
-        // The cross of the first card, then the empty card at the end.
-        try await click(257, 85, in: window)
+        // The cross of the first pin, then the empty place at the end.
+        try await click(259, 78, in: window)
         #expect(store.pinned == Array(before.dropFirst()) && store.chosenPin == before[1] && store.editingPins)
-        try await click(400, 203, in: window)
+        try await click(400, 136, in: window)
         #expect(store.page == .repos && !store.editingPins)
     }
     @Test func draggingWhileEditing() async throws {
@@ -75,14 +72,12 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ClickTests {
         let before = store.pinned
         store.editPins(); try await pause(0.5)
         // Into the second row, held by its cross: that must not unpin it.
-        try await drag(from: (257, 85), to: (257, 203), in: window)
+        try await drag(from: (259, 78), to: (259, 136), in: window)
         #expect(store.pinned == before[1...4] + [before[0]] + before[5...])
-        #expect(store.editingPins && store.chosenPin == before[0] && store.chosenPlace == 4)
-        // The colors have moved along, so the first row is back to its own height.
-        try await pause(0.4)
-        try await click(150, 167, in: window)
+        #expect(store.editingPins)
+        try await click(150, 136, in: window)
         #expect(store.chosenPlace == 4)
-        try await click(150, 85, in: window)
+        try await click(150, 78, in: window)
         #expect(store.chosenPlace == 0 && store.path.isEmpty)
     }
     @Test func editingEndsWithTheLastPinOrOnAnotherPage() {

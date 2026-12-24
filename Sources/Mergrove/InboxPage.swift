@@ -25,11 +25,10 @@ struct InboxPage: View {
                                     .padding(.leading, 12).padding(.bottom, 4)
                                     ForEach(group.items) { item in
                                         Row(selected: store.selected == item.id, height: 52) { store.read(item); focused = true } content: {
-                                            KindGlyph(isPullRequest: item.isPullRequest)
-                                            TwoLines(title: item.title, detail: "\(item.reason), \(Format.ago(item.date))",
-                                                     dimmed: store.seen[item.id] != nil && store.selected != item.id)
+                                            InboxGlyph(item: item)
+                                            InboxLines(item: item, detail: Format.ago(item.date), dimmed: store.seen[item.id] != nil && store.selected != item.id)
                                             Spacer(minLength: 6)
-                                            if store.seen[item.id] == nil { Circle().fill(Palette.undertone).frame(width: 7, height: 7).accessibilityLabel("Unread") }
+                                            if store.seen[item.id] == nil { Circle().fill(Palette.aqua).frame(width: 7, height: 7).accessibilityLabel("Unread") }
                                         }
                                         .contextMenu {
                                             Button("Mark as Read") { store.markRead([item]) }.disabled(store.seen[item.id] != nil)
@@ -49,7 +48,7 @@ struct InboxPage: View {
                     .onChange(of: store.selected) { if let id = store.selected { withAnimation(.smooth(duration: 0.2)) { scroll.scrollTo(id) } } }
                 }
                 .frame(width: 350)
-                Line(vertical: true, light: 0.12).ignoresSafeArea()
+                Line(vertical: true).ignoresSafeArea()
                 reader.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .confirmationDialog("Mark all notifications as read?", isPresented: $asksToMarkAll, titleVisibility: .visible) {
@@ -136,6 +135,6 @@ struct PinButton: View {
         Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.fill" : "pin") { store.togglePin(id) }
             .labelStyle(.iconOnly).buttonStyle(.plain).font(.system(size: 12)).frame(width: 32, height: 32).contentShape(.rect)
             .contentTransition(.symbolEffect(.replace))
-            .foregroundStyle(pinned ? store.colors[id]?.color ?? Palette.undertone : Palette.lichen.opacity(0.7)).help(pinned ? "Unpin" : "Pin")
+            .foregroundStyle(pinned ? Palette.mist : Palette.lichen.opacity(0.7)).help(pinned ? "Unpin" : "Pin")
     }
 }

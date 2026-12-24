@@ -17,7 +17,7 @@ struct TextPane: NSViewRepresentable {
         text.textContainerInset = NSSize(width: 18, height: 14)
         text.usesFindBar = true
         text.isIncrementalSearchingEnabled = true
-        text.selectedTextAttributes = [.backgroundColor: NSColor(Palette.phthalo)]
+        text.selectedTextAttributes = [.backgroundColor: NSColor(Palette.deep)]
         return scroll
     }
 
@@ -32,9 +32,9 @@ struct TextPane: NSViewRepresentable {
         for line in lines {
             var style = plain
             if line.isError {
-                style[.foregroundColor] = NSColor(Palette.oxide)
+                style[.foregroundColor] = NSColor(Palette.red)
                 if firstError == nil { firstError = whole.length }
-            } else if line.isHeading { style[.foregroundColor] = NSColor(Palette.undertone) }
+            } else if line.isHeading { style[.foregroundColor] = NSColor(Palette.aqua) }
             whole.append(NSAttributedString(string: line.text + "\n", attributes: style))
         }
         let colors = Dictionary(uniqueKeysWithValues: Paint.Kind.allCases.map { ($0, NSColor($0.color)) })

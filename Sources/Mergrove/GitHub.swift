@@ -322,13 +322,14 @@ enum API {
         var model: InboxItem {
             InboxItem(id: id, isPullRequest: subject.type == "PullRequest", title: subject.title, repo: repository.fullName,
                       reason: Self.words[reason] ?? "You follow this", date: updatedAt,
-                      target: Self.target(subject.url, type: subject.type, repo: repository.fullName))
+                      target: Self.target(subject.url, type: subject.type, repo: repository.fullName),
+                      isUpToYou: ["review_requested", "assign", "security_alert"].contains(reason))
         }
 
         static let words = [
-            "review_requested": "Your review was requested", "mention": "You were mentioned", "assign": "Assigned to you",
+            "review_requested": "Review requested", "mention": "Mentioned", "assign": "Assigned to you",
             "author": "New activity on yours", "comment": "New reply", "state_change": "You closed or merged this",
-            "ci_activity": "Workflow finished", "team_mention": "Your team was mentioned", "security_alert": "Security alert",
+            "ci_activity": "Workflow finished", "team_mention": "Team mentioned", "security_alert": "Security alert",
         ]
 
         /// Notifications point at API addresses that end in a number; this finds the matching place in the app.
@@ -391,7 +392,7 @@ enum API {
             """, variables)
     }
 
-    /// The run a card should show: one in progress, else a workflow whose latest run on the default branch
+    /// The run a pin should show: one in progress, else a workflow whose latest run on the default branch
     /// failed (a later scheduled job passing shouldn't hide that), else the newest. `runs` is newest first.
     static func pick(_ runs: [WorkflowRun], defaultBranch: String?, now: Date = .now) -> WorkflowRun? {
         if let running = runs.first(where: { $0.phase == .running }) ?? runs.first(where: { $0.phase == .waiting }) { return running }

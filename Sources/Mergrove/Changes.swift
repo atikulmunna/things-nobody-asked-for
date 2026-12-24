@@ -43,7 +43,7 @@ struct ThreadActions: View {
         HStack(spacing: 8) {
             if busy { ProgressView().controlSize(.small) }
             if let note = problem ?? (thread.canMerge ? thread.mergeProblem : nil) {
-                Text(note).font(.small).foregroundStyle(problem == nil ? Palette.lichen : Palette.oxide).lineLimit(2).multilineTextAlignment(.trailing)
+                Text(note).font(.small).foregroundStyle(problem == nil ? Palette.lichen : Palette.red).lineLimit(2).multilineTextAlignment(.trailing)
             }
             if thread.canClose, thread.isOpen { Button("Close") { asksToClose = true }.buttonStyle(Solid()) }
             if thread.canReopen, thread.state == .closed { Button("Reopen") { send(.setOpen(thread.repo, thread.number, isPullRequest: thread.isPullRequest, true), "Reopened") }.buttonStyle(Solid()) }
@@ -101,7 +101,7 @@ struct Composer: View {
         let draft = Binding(get: { store.drafts[key] ?? "" }, set: { store.drafts[key] = $0 })
         let empty = draft.wrappedValue.allSatisfy(\.isWhitespace)
         VStack(alignment: .leading, spacing: 6) {
-            if let problem { Text(problem).font(.small).foregroundStyle(Palette.oxide).padding(.leading, 5) }
+            if let problem { Text(problem).font(.small).foregroundStyle(Palette.red).padding(.leading, 5) }
             HStack(alignment: .bottom, spacing: 10) {
                 // The invisible copy of the text gives the editor its height.
                 Text(draft.wrappedValue.isEmpty ? "Write a comment" : draft.wrappedValue + " ")
@@ -128,7 +128,7 @@ struct Composer: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 20))
         .padding(.horizontal, 24).padding(.bottom, 16).padding(.top, 6)
         // What scrolls underneath fades out, instead of showing again below the box.
-        .background { LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: Palette.black, location: 0.5)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .bottom) }
+        .background { LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: Palette.base, location: 0.5)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .bottom) }
         .background { GeometryReader { Color.clear.preference(key: BottomBar.self, value: $0.size.height) } }
     }
 }

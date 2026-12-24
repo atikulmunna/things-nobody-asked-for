@@ -99,7 +99,7 @@ struct Repo: Identifiable, Equatable, Sendable {
     var pullRequests = 0
     var issues = 0
     var run: Run?
-    /// False until the first answer about workflow runs, so a card doesn't claim there are none.
+    /// False until the first answer about workflow runs, so a pin doesn't claim there are none.
     var checked = false
 
     var name: String { id.repoName }
@@ -261,6 +261,8 @@ struct InboxItem: Identifiable, Equatable, Sendable {
     let reason: String
     let date: Date
     let target: Route
+    /// Someone waits for you, or something needs fixing.
+    var isUpToYou = false
 }
 
 // MARK: - Places in the app

@@ -1,23 +1,33 @@
 import SwiftUI
 
-/// True black, phthalo green, and one warm tone kept for failures.
+/// The greys and accents of Umbra, a dark theme for code editors. Color says how something is doing; everything else is grey.
 enum Palette {
-    static let black = Color.black
-    /// Cards and panels: black with a breath of phthalo in it.
-    static let surface = Color(hex: 0x0E1D16)
-    static let raised = Color(hex: 0x0F2019)
-    /// Failure on a colored card, written on white.
-    static let alarm = Color(hex: 0xB3261E)
-    /// Selection, and anything under way.
-    static let phthalo = Color(hex: 0x15503A)
-    static let undertone = Color(hex: 0x4FD39F)
-    static let mist = Color(hex: 0xF3F8F5)
-    static let lichen = Color(hex: 0xA6BBB0)
-    static let line = Color(hex: 0x24382E)
-    /// Lines between the parts of a page.
-    static let rule = Color(hex: 0x33503F)
-    static let oxide = Color(hex: 0xFF8A75)
-    static let oxideDeep = Color(hex: 0x32160F)
+    /// A step above true black, which is hard on the eyes behind text.
+    static let base = Color(hex: 0x0B0B0F)
+    /// Code, and what the pointer is on.
+    static let surface = Color(hex: 0x16161D)
+    /// Buttons, and what is selected.
+    static let raised = Color(hex: 0x22222B)
+    static let line = Color(hex: 0x2B2B36)
+    /// The empty part of a ring.
+    static let track = Color(hex: 0x3A3A48)
+    static let mist = Color(hex: 0xD3D4DE)
+    static let lichen = Color(hex: 0xA0A1B0)
+    /// Under way, unread, or a link.
+    static let aqua = Color(hex: 0x5AD7F2)
+    /// Open, passed, approved, added.
+    static let green = Color(hex: 0x4FCB8D)
+    static let merged = Color(hex: 0x7FA38C)
+    /// Waiting for you.
+    static let amber = Color(hex: 0xF2C063)
+    /// Failed, turned down, removed.
+    static let red = Color(hex: 0xFF6E66)
+    /// The main button of a page, and selected text.
+    static let deep = Color(hex: 0x0E4452)
+    static let onDeep = Color(hex: 0xD5F5FC)
+    /// Behind the lines of a diff.
+    static let added = Color(hex: 0x0D2B1C)
+    static let removed = Color(hex: 0x3A171D)
 }
 
 extension Color {
@@ -37,35 +47,10 @@ extension Font {
     static let mono = Font.system(size: 12, design: .monospaced)
 }
 
-/// Sets the parts of a page apart, thinning out towards the end instead of stopping dead.
+/// Sets the parts of a page apart.
 struct Line: View {
     var vertical = false
-    /// Where light falls on it, from 0 to 1. For the main lines of a page: under its title and between its columns.
-    var light: CGFloat?
-    @State private var drawn = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Rectangle().fill(LinearGradient(stops: stops, startPoint: vertical ? .top : .leading, endPoint: vertical ? .bottom : .trailing))
-            .mask { Rectangle().scaleEffect(x: vertical || shown ? 1 : 0, y: !vertical || shown ? 1 : 0, anchor: UnitPoint(x: vertical ? 0.5 : light ?? 0, y: vertical ? light ?? 0 : 0.5)) }
-            .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
-            .background(alignment: .top) { if light != nil { glow.opacity(shown ? 1 : 0) } }
-            .allowsHitTesting(false).accessibilityHidden(true)
-            .onAppear { withAnimation(reduceMotion ? nil : .smooth(duration: 0.7)) { drawn = true } }
-    }
-    private var shown: Bool { light == nil || drawn }
-    private var stops: [Gradient.Stop] {
-        guard let light else { return [.init(color: Palette.rule, location: 0), .init(color: Palette.rule, location: 0.5), .init(color: Palette.rule.opacity(0.15), location: 1)] }
-        let bright = Palette.undertone.mix(with: Palette.rule, by: 0.25)
-        return [.init(color: Palette.rule.opacity(light < 0.1 ? 1 : 0.1), location: 0), .init(color: bright, location: light),
-                .init(color: Palette.rule, location: min(light + 0.35, 0.9)), .init(color: Palette.rule.opacity(0.1), location: 1)]
-    }
-    /// The light spills over a little onto what is below or beside it.
-    @ViewBuilder private var glow: some View {
-        let green = Palette.undertone.opacity(0.13)
-        if vertical { EllipticalGradient(colors: [green, .clear], center: .top, endRadiusFraction: 0.5).frame(width: 90, height: 150) }
-        else { EllipticalGradient(colors: [green, .clear], center: UnitPoint(x: light ?? 0, y: 0), endRadiusFraction: 0.42).frame(height: 44) }
-    }
+    var body: some View { Rectangle().fill(Palette.line).frame(width: vertical ? 1 : nil, height: vertical ? nil : 1).allowsHitTesting(false).accessibilityHidden(true) }
 }
 
 /// GitHub's mark for a fork.
@@ -104,6 +89,21 @@ struct PullRequestGlyph: View {
         .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
         .frame(width: 14, height: 14)
         .accessibilityHidden(true)
+    }
+}
+
+/// GitHub's mark for a merge: one line running into another.
+struct MergeGlyph: View {
+    var body: some View {
+        Path { p in
+            p.addEllipse(in: CGRect(x: 1.6, y: 1, width: 3.6, height: 3.6))
+            p.addEllipse(in: CGRect(x: 1.6, y: 9.4, width: 3.6, height: 3.6))
+            p.addEllipse(in: CGRect(x: 9.2, y: 6, width: 3.6, height: 3.6))
+            p.move(to: CGPoint(x: 3.4, y: 4.6)); p.addLine(to: CGPoint(x: 3.4, y: 9.4))
+            p.move(to: CGPoint(x: 3.4, y: 4.6)); p.addQuadCurve(to: CGPoint(x: 9.2, y: 7.8), control: CGPoint(x: 4.2, y: 7.8))
+        }
+        .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+        .frame(width: 14, height: 14).accessibilityHidden(true)
     }
 }
 
@@ -178,7 +178,7 @@ struct Tabs<Tag: Hashable>: View {
                     }
                         .foregroundStyle(chosen ? Palette.mist : Palette.lichen)
                         .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background { if chosen { Capsule().fill(Palette.phthalo).matchedGeometryEffect(id: "pill", in: space) } }
+                        .background { if chosen { Capsule().fill(Palette.raised).matchedGeometryEffect(id: "pill", in: space) } }
                         .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
@@ -201,7 +201,7 @@ struct Row<Content: View>: View {
         Button(action: action) {
             HStack(spacing: 10) { content }
                 .font(.body13).padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
-                .background(selected ? Palette.phthalo : hovering ? Palette.surface : .clear, in: .rect(cornerRadius: 10))
+                .background(selected ? Palette.raised : hovering ? Palette.surface : .clear, in: .rect(cornerRadius: 10))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

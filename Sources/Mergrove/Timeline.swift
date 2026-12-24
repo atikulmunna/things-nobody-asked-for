@@ -38,7 +38,7 @@ struct Event: Identifiable, Equatable, Sendable {
     var commits: [Commit] = []
     var route: Route?
     var tone = Tone.quiet
-    enum Tone: Sendable { case quiet, good, bad }
+    enum Tone: Sendable { case quiet, good, merged, bad }
 }
 
 /// The conversation in order: what people wrote, and what happened in between.
@@ -143,7 +143,7 @@ extension API {
             case "AutoMergeDisabledEvent": add("arrow.triangle.merge", [.plain("turned off auto-merge")])
             case "MergedEvent":
                 merged = true
-                add("arrow.triangle.merge", [.plain("merged this into "), .code(item.mergeRefName ?? "")], route: item.commit.map { .commit(repo, $0.oid) }, tone: .good)
+                add("arrow.triangle.merge", [.plain("merged this into "), .code(item.mergeRefName ?? "")], route: item.commit.map { .commit(repo, $0.oid) }, tone: .merged)
             case "ClosedEvent":
                 // Merging closes too, and saying both is once too often.
                 if merged { continue }
