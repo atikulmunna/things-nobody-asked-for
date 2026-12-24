@@ -71,6 +71,19 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ActivityPageTests {
         }
         #expect(try await store.github().activity().map(\.text) == ["Opened Round once"] && FakeGitHub.sent.count == 2)
     }
+    @Test func theYearFillsEveryWindow() {
+        // From the narrowest window to the widest the page gets.
+        for room in 788...1_168 {
+            for weeks in [53, 54] {
+                let layout = YearLayout(room: Double(room), weeks: weeks), graph = Double(weeks) * layout.step - YearLayout.gap
+                if layout.isRow {
+                    let left = Double(room) - graph - 14 - 33 - layout.bar - 32 - YearLayout.places
+                    #expect(left >= 0 && left < 90 && (12...14).contains(layout.step), "\(room) points, \(weeks) weeks")
+                } else { #expect(abs(graph - Double(room)) < 0.01, "\(room) points, \(weeks) weeks") }
+            }
+        }
+        #expect(YearLayout(room: 1_108, weeks: 53) == YearLayout(room: 1_168, weeks: 53) && YearLayout(room: 1_046, weeks: 53).isRow && !YearLayout(room: 788, weeks: 53).isRow)
+    }
     @Test func theSampleHasAYearAndActivity() throws {
         let sample = Store(environment: ["MERGROVE_DEMO": "1"])
         let year = try #require(sample.samplePage("year") as? Year), deeds = try #require(sample.samplePage("activity") as? [Deed])

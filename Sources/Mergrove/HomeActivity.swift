@@ -28,12 +28,30 @@ struct DeedRow: View {
     }
 }
 
+/// How the year fills the window, whatever its width: side by side with smaller squares if need be, or below each other with larger ones.
+struct YearLayout: Equatable {
+    static let places = 200.0, gap = 3.0
+    var isRow = true
+    /// From one week to the next, and the longest bar of a weekday.
+    var step = 14.0, bar = 70.0
+
+    init(room: Double, weeks: Int) {
+        let count = Double(max(weeks, 1))
+        // Next to the graph: the names and bars of the weekdays, the most used repositories, and the space between them.
+        func step(_ bar: Double) -> Double { ((room + Self.gap - 14 - 33 - bar - 32 - Self.places) / count * 2).rounded(.down) / 2 }
+        if step(70) >= 14 { return }
+        if step(50) >= 12 { self.step = min(step(50), 14); bar = 50 } else { isRow = false; self.step = max((room + Self.gap) / count, 6) }
+    }
+}
+
 /// When you worked in the last twelve months, on which days of the week, and on what.
 struct YearView: View {
     @Environment(Store.self) private var store
     @State private var pointed: Year.Day?
+    @State private var room = 1_100.0
     let year: Year
-    private static let cell = 11.0, step = 14.0, top = 20.0
+    private static let top = 20.0
+    private var layout: YearLayout { YearLayout(room: room, weeks: year.weeks.count) }
     private var bar: Color { Palette.lichen.opacity(0.75) }
 
     var body: some View {
@@ -42,18 +60,23 @@ struct YearView: View {
                 Text("Your year").font(.heading).foregroundStyle(Palette.mist)
                 Text(line).font(.small).foregroundStyle(Palette.lichen).monospacedDigit().lineLimit(1)
             }
-            ViewThatFits(in: .horizontal) {
+            let layout = layout
+            if layout.isRow {
                 HStack(alignment: .top, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 14) { HStack(alignment: .bottom, spacing: 14) { graph; weekdays }; facts }
+                    VStack(alignment: .leading, spacing: 14) { HStack(alignment: .bottom, spacing: 14) { graph(layout.step); weekdays(layout.step, layout.bar) }; facts }.layoutPriority(1)
                     Spacer(minLength: 32)
-                    places.frame(minWidth: 200, idealWidth: 200, maxWidth: 250)
+                    places.frame(minWidth: YearLayout.places, maxWidth: 250)
                 }
+            } else {
                 VStack(alignment: .leading, spacing: 22) {
-                    VStack(alignment: .leading, spacing: 14) { graph; facts }
-                    HStack(alignment: .top, spacing: 48) { VStack(alignment: .leading, spacing: 7) { caption("By weekday"); weekdays }; places }.frame(width: width)
+                    VStack(alignment: .leading, spacing: 14) { graph(layout.step); facts }
+                    HStack(alignment: .top, spacing: 48) { VStack(alignment: .leading, spacing: 7) { caption("By weekday"); weekdays(14, layout.bar) }; places }
                 }
             }
         }
+        // As wide as the window allows, even while what is inside is still wider.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: Double.self) { $0.size.width } action: { room = $0 }
         .padding(.horizontal, 12)
     }
 
@@ -77,44 +100,46 @@ struct YearView: View {
     }
 
     /// Drawn in one piece, because it would be almost four hundred views.
-    private var graph: some View {
-        Canvas { context, _ in
+    private func graph(_ step: Double) -> some View {
+        // On whole pixels, or the squares get soft edges.
+        func edge(_ n: Int) -> Double { (Double(n) * step * 2).rounded() / 2 }
+        let cell = ((step - YearLayout.gap) * 2).rounded(.down) / 2
+        return Canvas { context, _ in
             for (x, week) in year.weeks.enumerated() {
                 // A month's name stands above the week it begins in, if there is room for it before the end.
                 if x < year.weeks.count - 2, let first = week.first(where: { Calendar.current.component(.day, from: $0.date) == 1 }) {
-                    context.draw(Text(first.date.formatted(.dateTime.month(.abbreviated))).font(.system(size: 11)).foregroundStyle(Palette.lichen), at: CGPoint(x: Double(x) * Self.step, y: 0), anchor: .topLeading)
+                    context.draw(Text(first.date.formatted(.dateTime.month(.abbreviated))).font(.system(size: 11)).foregroundStyle(Palette.lichen), at: CGPoint(x: edge(x), y: 0), anchor: .topLeading)
                 }
                 for day in week {
-                    let shape = RoundedRectangle(cornerRadius: 2.5).path(in: CGRect(x: Double(x) * Self.step, y: Self.top + Double(day.weekday) * Self.step, width: Self.cell, height: Self.cell))
+                    let shape = RoundedRectangle(cornerRadius: 2.5).path(in: CGRect(x: edge(x), y: Self.top + edge(day.weekday), width: cell, height: cell))
                     context.fill(shape, with: .color(Palette.shades[day.level]))
                     if day == pointed { context.stroke(shape, with: .color(Palette.mist), lineWidth: 1) }
                 }
             }
         }
-        .frame(width: width, height: Self.top + 7 * Self.step - (Self.step - Self.cell))
+        .frame(width: Double(year.weeks.count) * step - YearLayout.gap, height: Self.top + 7 * step - YearLayout.gap)
         .contentShape(.rect)
         .onContinuousHover { phase in
             if case .active(let at) = phase { pointed = day(at: at) } else { pointed = nil }
         }
         .accessibilityElement().accessibilityLabel("Contributions per day").accessibilityValue(line)
     }
-    private var width: Double { Double(year.weeks.count) * Self.step - (Self.step - Self.cell) }
     private func caption(_ text: String) -> some View { Text(text).font(.system(size: 11)).foregroundStyle(Palette.lichen) }
     func day(at point: CGPoint) -> Year.Day? {
-        let x = Int(point.x / Self.step), y = Int((point.y - Self.top) / Self.step)
+        let step = layout.step, x = Int(point.x / step), y = Int((point.y - Self.top) / step)
         guard point.x >= 0, point.y >= Self.top, year.weeks.indices.contains(x) else { return nil }
         return year.weeks[x].first { $0.weekday == y }
     }
     /// One bar for each row of the graph.
-    private var weekdays: some View {
+    private func weekdays(_ step: Double, _ longest: Double) -> some View {
         let most = Double(max(year.weekdays.max() ?? 1, 1)), names = Calendar.current.shortWeekdaySymbols
-        return VStack(alignment: .leading, spacing: Self.step - Self.cell) {
+        return VStack(alignment: .leading, spacing: YearLayout.gap) {
             ForEach(0..<7, id: \.self) { day in
                 HStack(spacing: 8) {
                     Text(names[day]).font(.system(size: 11)).foregroundStyle(Palette.lichen).frame(width: 25, alignment: .leading)
-                    RoundedRectangle(cornerRadius: 2).fill(bar).frame(width: 70 * Double(year.weekdays[day]) / most, height: 5).frame(width: 70, alignment: .leading)
+                    RoundedRectangle(cornerRadius: 2).fill(bar).frame(width: longest * Double(year.weekdays[day]) / most, height: 5).frame(width: longest, alignment: .leading)
                 }
-                .frame(height: Self.cell).help("\(year.weekdays[day].formatted()) in the year")
+                .frame(height: step - YearLayout.gap).help("\(year.weekdays[day].formatted()) in the year")
                 .accessibilityElement().accessibilityLabel(names[day]).accessibilityValue(year.weekdays[day].formatted())
             }
         }
