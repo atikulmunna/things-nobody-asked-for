@@ -86,7 +86,8 @@ import Testing
         store.readNext(1); #expect(store.selected == ids[1])
         store.readNext(-1); store.readNext(-1); #expect(store.selected == ids[0])
         store.show(.inbox); store.readNext(1)
-        try await Task.sleep(for: .seconds(1.3))
+        // It takes a second, or longer on a busy Mac. The first item was only passed over, and its second is up sooner.
+        for _ in 0..<150 where store.seen.isEmpty { try await Task.sleep(for: .seconds(0.1)) }
         #expect(Array(store.seen.keys) == [ids[1]])
     }
 }

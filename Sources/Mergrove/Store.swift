@@ -41,7 +41,7 @@ final class Store {
     var notice: Notice?
     /// Comments being written, by "owner/name#12".
     var drafts: [String: String] = [:]
-    /// Goes up after every change, so what is on screen asks GitHub again.
+    /// Goes up after every change and refresh, so what is on screen asks GitHub again.
     private(set) var edits = 0
     /// Answers already shown once, so going back to something is instant while it refreshes.
     @ObservationIgnored var kept: [String: any Sendable] = [:]
@@ -459,10 +459,13 @@ final class Store {
 
     // MARK: Keeping up to date
 
+    /// Asks GitHub again for everything on screen: the open page as well as the cards and lists.
     func refresh() {
         nextCheck = [:]
         refreshDetails = true
         refreshList = true
+        refreshInbox = true
+        edits += 1
         pausedUntil = .distantPast
     }
 
