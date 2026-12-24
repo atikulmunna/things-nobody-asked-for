@@ -89,6 +89,22 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ClickTests {
         #expect(!store.editingPins)
         store.editPins(); #expect(!store.editingPins && store.chosenPlace == nil)
     }
+    @Test func narrowTabsShowIcons() async throws {
+        final class Choice { var part = ThreadPart.talk }
+        struct Strip: View {
+            let choice: Choice
+            @State private var part = ThreadPart.talk
+            var body: some View {
+                Tabs(items: [(.talk, "Conversation", .talk), (.commits, "Commits 6", .commits), (.changes, "Changes 9", .changes), (.checks, "Checks 7", .checks)], selection: $part)
+                    .frame(width: 250, alignment: .leading).onChange(of: part) { choice.part = part }
+            }
+        }
+        let choice = Choice(), window = try await window(Strip(choice: choice)); defer { window.close() }
+        // The open tab keeps its name and the icons follow it closely.
+        try await click(138, 14, in: window); #expect(choice.part == .commits)
+        try await click(8, 14, in: window); #expect(choice.part == .talk)
+        try await click(220, 14, in: window); #expect(choice.part == .checks)
+    }
     @Test func clickingAnInboxItemStaysInTheApp() async throws {
         store.show(.inbox)
         let window = try await window(InboxPage()); defer { window.close() }

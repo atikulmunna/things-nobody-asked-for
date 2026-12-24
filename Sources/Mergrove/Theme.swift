@@ -168,24 +168,28 @@ struct Tabs<Tag: Hashable>: View {
     init(items: [(Tag, String)], selection: Binding<Tag>) { self.items = items.map { ($0, $1, nil) }; _selection = selection }
 
     var body: some View {
+        // Without room for every name, only the open tab keeps its own. A cut-off name says less than an icon.
+        ViewThatFits(in: .horizontal) { row(named: true); row(named: false) }.padding(.leading, -12)
+    }
+
+    private func row(named: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(items, id: \.tag) { item in
-                let chosen = item.tag == selection
+                let chosen = item.tag == selection, named = named || chosen || item.icon == nil
                 Button { withAnimation(.snappy(duration: 0.28)) { selection = item.tag } } label: {
                     HStack(spacing: 6) {
                         if let icon = item.icon { icon.view }
-                        Text(item.title).font(.strong13).monospacedDigit().lineLimit(1).contentTransition(.numericText())
+                        if named { Text(item.title).font(.strong13).monospacedDigit().lineLimit(1).contentTransition(.numericText()) }
                     }
                         .foregroundStyle(chosen ? Palette.mist : Palette.lichen)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 28)
                         .background { if chosen { Capsule().fill(Palette.raised).matchedGeometryEffect(id: "pill", in: space) } }
                         .contentShape(.capsule)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).help(named ? "" : item.title).accessibilityLabel(item.title)
                 .accessibilityAddTraits(chosen ? .isSelected : [])
             }
         }
-        .padding(.leading, -12)
     }
 }
 
