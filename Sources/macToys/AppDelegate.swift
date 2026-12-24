@@ -48,8 +48,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 // As the arrow buttons on the General page do.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [model] in model.page = .tool(target) }
             }
-        } else if !model.hasLaunchedBefore {
-            // Like PowerToys: on at login from the start (Settings › General turns it off).
+        } else if !model.hasLaunchedBefore && !Launch.isTest {
+            // Like PowerToys: on at login from the start (Settings › General turns it off). Test runs
+            // (which often use a copy with its own bundle ID) never register a login item.
             model.setLaunchesAtLogin(true)
             settings.show(page: .general)
         }

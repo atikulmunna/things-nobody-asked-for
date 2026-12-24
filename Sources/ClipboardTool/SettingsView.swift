@@ -39,6 +39,8 @@ struct SettingsView: View {
 
             Section {
                 Toggle("Copy new screenshots to the clipboard", isOn: $prefs.copyScreenshots)
+                Toggle("Also copy the file path with each screenshot", isOn: $prefs.copyScreenshotPaths)
+                    .disabled(!prefs.copyScreenshots)
                 if prefs.copyScreenshots && screenshots.accessDenied {
                     LabeledContent {
                         Button("Open Privacy Settings…") {
@@ -56,7 +58,7 @@ struct SettingsView: View {
             } header: {
                 Text("Screenshots")
             } footer: {
-                Text("Like Windows: every screenshot is saved to \(screenshots.folder.lastPathComponent) and also copied, ready to paste into WhatsApp or anywhere else. macOS saves a screenshot only once its floating thumbnail goes away, so turn the thumbnail off to paste right away. (This is macOS’s own setting, also in the Screenshot app’s Options.)")
+                Text("Like Windows: every screenshot is saved to \(screenshots.folder.lastPathComponent) and also copied, ready to paste into WhatsApp or anywhere else, with its file path right under it in the history. macOS saves a screenshot only once its floating thumbnail goes away, so turn the thumbnail off to paste right away. (This is macOS’s own setting, also in the Screenshot app’s Options.)")
             }
 
             Section {

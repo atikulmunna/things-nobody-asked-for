@@ -452,18 +452,27 @@ struct ClipRow: View {
     @State private var feedback: Feedback?
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-        HStack(spacing: 9) {
-            leading
-            Text(preview)
-                .font(.system(size: 11.5))
-                .lineLimit(1)
-                .truncationMode(.tail)
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        let look = ClipLook(item)
+        HStack(spacing: 10) {
+            leading(look)
+            VStack(alignment: .leading, spacing: 1.5) {
+                title(look)
+                if let subtitle = look.subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 10.5, design: look.monospaced ? .monospaced : .default))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(look.truncateHead ? .head : .middle)
+                }
+            }
             Spacer(minLength: 6)
             trailing
         }
-        .padding(.horizontal, 10)
-        .frame(height: 30)
+        .padding(.leading, 8)
+        .padding(.trailing, 10)
+        .padding(.vertical, 5)
+        .frame(minHeight: 40)
         .contentShape(shape)
         .liquidGlass(in: shape, interactive: true)
         .onTapGesture {
@@ -478,24 +487,41 @@ struct ClipRow: View {
         .help("Click to paste where you're typing, or to copy")
     }
 
+    private func title(_ look: ClipLook) -> some View {
+        Text(look.title)
+            .font(.system(size: 12, weight: look.boldTitle ? .semibold : .regular, design: look.monospaced ? .monospaced : .default))
+            .lineLimit(look.subtitle == nil ? 2 : 1)
+            .truncationMode(look.isName ? .middle : .tail)
+    }
+
     @ViewBuilder
-    private var leading: some View {
-        switch item.content {
-        case .text:
-            Image(systemName: "text.alignleft")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 20)
-        case .image(let image):
+    private func leading(_ look: ClipLook) -> some View {
+        switch look.badge {
+        case .thumbnail(let image):
             Image(nsImage: image)
                 .resizable()
                 .aspectRatio(contentMode: .fill)
-                .frame(width: 20, height: 20)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        case .files(let urls):
-            Image(nsImage: NSWorkspace.shared.icon(forFile: urls[0].path))
+                .frame(width: 32, height: 32)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+        case .icon(let image):
+            Image(nsImage: image)
                 .resizable()
-                .frame(width: 20, height: 20)
+                .frame(width: 30, height: 30)
+                .frame(width: 34, height: 34)
+        case .swatch(let color):
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(nsColor: color))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.25), lineWidth: 0.5))
+                .frame(width: 26, height: 26)
+                .frame(width: 34, height: 34)
+        case .symbol(let name, let tint):
+            Image(systemName: name)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(tint ?? .secondary)
+                .frame(width: 30, height: 30)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill((tint ?? .primary).opacity(0.14)))
+                .frame(width: 34, height: 34)
         }
     }
 
@@ -535,17 +561,111 @@ struct ClipRow: View {
         if seconds < 86400 { return "\(Int(seconds / 3600))h" }
         return "\(Int(seconds / 86400))d"
     }
+}
 
-    private var preview: String {
+/// How a clipboard entry is shown: links, file paths, colours and code are recognised, so each
+/// reads at a glance; plain text shows the app it came from.
+struct ClipLook {
+    enum Badge {
+        case thumbnail(NSImage)
+        case icon(NSImage)
+        case swatch(NSColor)
+        case symbol(String, Color?)
+    }
+
+    var badge: Badge
+    var title: String
+    var subtitle: String?
+    var boldTitle = false
+    var monospaced = false
+    /// Folders keep their end in view ("…/Desktop"), the rest their middle.
+    var truncateHead = false
+    /// A file name or site, cut in the middle when too long (sentences are cut at the end).
+    var isName = false
+
+    init(_ item: ClipboardMonitor.Item) {
+        let app = item.sourceBundleID.flatMap(Self.appIcon)
         switch item.content {
-        case .text(let text):
-            text.trimmingCharacters(in: .whitespacesAndNewlines)
-                .components(separatedBy: .newlines).first ?? ""
         case .image(let image):
-            "Image · \(Int(image.size.width))×\(Int(image.size.height))"
+            badge = .thumbnail(image)
+            title = item.sourceBundleID == "com.apple.screenshot.launcher" ? "Screenshot" : "Image"
+            subtitle = item.pixelSize.map { "\(Int($0.width)) × \(Int($0.height))" }
         case .files(let urls):
-            urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files"
+            badge = .icon(NSWorkspace.shared.icon(forFile: urls[0].path))
+            title = urls[0].lastPathComponent
+            subtitle = urls.count > 1 ? "and \(urls.count - 1) more" : Self.folder(of: urls[0])
+            truncateHead = urls.count == 1
+            isName = true
+        case .text(let raw):
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let single = !text.contains(where: \.isNewline)
+            if single, !text.contains(" "), let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+               let host = url.host(percentEncoded: false) {
+                badge = .symbol("link", .blue)
+                title = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+                let rest = url.absoluteString.components(separatedBy: host).dropFirst().joined(separator: host)
+                subtitle = rest.isEmpty || rest == "/" ? nil : rest
+                boldTitle = true
+                isName = true
+            } else if single, text.hasPrefix("/") || text.hasPrefix("~/"),
+                      FileManager.default.fileExists(atPath: (text as NSString).expandingTildeInPath) {
+                let url = URL(fileURLWithPath: (text as NSString).expandingTildeInPath)
+                badge = .icon(NSWorkspace.shared.icon(forFile: url.path))
+                title = url.lastPathComponent
+                subtitle = Self.folder(of: url)
+                truncateHead = true
+                isName = true
+            } else if single, let color = Self.color(text) {
+                badge = .swatch(color)
+                title = text.uppercased()
+                subtitle = "Colour"
+                monospaced = true
+            } else if Self.looksLikeCode(text) {
+                let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                badge = app.map(Badge.icon) ?? .symbol("chevron.left.forwardslash.chevron.right", nil)
+                title = lines.first ?? text
+                subtitle = lines.count > 1 ? lines[1] : nil
+                monospaced = true
+            } else {
+                badge = app.map(Badge.icon) ?? .symbol("text.alignleft", nil)
+                title = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+            }
         }
+    }
+
+    /// "~/Desktop" for a file on the Desktop.
+    private static func folder(of url: URL) -> String {
+        (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+    }
+
+    /// #RRGGBB or #RGB, with or without the #.
+    private static func color(_ text: String) -> NSColor? {
+        var hex = text.hasPrefix("#") ? String(text.dropFirst()) : text
+        guard hex.count == 3 || hex.count == 6, hex.allSatisfy(\.isHexDigit), text.hasPrefix("#") || hex.count == 6 else { return nil }
+        if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }
+        guard let value = UInt32(hex, radix: 16) else { return nil }
+        return NSColor(srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255, blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+    }
+
+    private static func looksLikeCode(_ text: String) -> Bool {
+        let lines = text.components(separatedBy: .newlines)
+        guard lines.count > 1 else { return false }
+        let marks = ["{", "}", ";", "=>", "->", "func ", "let ", "const ", "def ", "import ", "</"]
+        let hits = marks.filter { text.contains($0) }.count
+        let indented = lines.filter { $0.hasPrefix("    ") || $0.hasPrefix("\t") }.count
+        return hits >= 2 || indented >= 2
+    }
+
+    private static var icons: [String: NSImage] = [:]
+
+    /// The app's icon, looked up once.
+    private static func appIcon(_ bundleID: String) -> NSImage? {
+        if let icon = icons[bundleID] { return icon }
+        guard bundleID != "com.apple.screenshot.launcher",
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        icons[bundleID] = icon
+        return icon
     }
 }
 
@@ -680,7 +800,7 @@ struct ScreenshotsPage: View {
 
     var body: some View {
         if screenshots.recent.isEmpty {
-            EmptyHint(symbol: "camera.viewfinder", text: "Your recent screenshots show up here")
+            EmptyHint(symbol: "photo.stack", text: "Your recent screenshots show up here")
         } else {
             HStack(spacing: 8) {
                 ForEach(screenshots.recent.prefix(4)) { shot in

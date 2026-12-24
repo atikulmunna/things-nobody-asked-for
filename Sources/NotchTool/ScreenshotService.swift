@@ -113,7 +113,7 @@ final class ScreenshotService: ObservableObject {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
         let url = folder.appendingPathComponent("Screenshot \(formatter.string(from: Date())).png")
-        capture(to: url) { [weak self] captured in
+        capture(to: url, hint: "Drag to capture an area", symbol: "rectangle.dashed") { [weak self] captured in
             guard captured else { return }
             self?.onToast?("camera.fill", "Saved", true)
             self?.refresh()
@@ -123,7 +123,7 @@ final class ScreenshotService: ObservableObject {
     /// Interactive area capture whose text is recognized and copied to the clipboard.
     func captureText() {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("GlassNotch-\(UUID().uuidString).png")
-        capture(to: url) { [weak self] captured in
+        capture(to: url, hint: "Drag over the text to copy it", symbol: "text.viewfinder") { [weak self] captured in
             guard captured else { return }
             self?.readText(at: url) { text in
                 try? FileManager.default.removeItem(at: url)
@@ -164,15 +164,23 @@ final class ScreenshotService: ObservableObject {
         }
     }
 
-    private func capture(to url: URL, completion: @escaping @MainActor (Bool) -> Void) {
+    /// Shows the selection screen (AreaPicker), then has macOS's own `screencapture` take exactly
+    /// that area, so the file is just like a ⇧⌘4 screenshot (and Clipboard History picks it up).
+    private func capture(to url: URL, hint: String, symbol: String, completion: @escaping @MainActor (Bool) -> Void) {
         guard ensureScreenRecordingAccess() else { return }
         requestCollapse?()
-        // Let the notch close before the crosshair appears.
+        // Let the notch close before the selection screen appears.
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(250))
+            guard let area = await AreaPicker.pick(hint: hint, symbol: symbol) else { completion(false); return }
+            // Let the selection screen leave the display before the picture is taken.
+            try? await Task.sleep(for: .milliseconds(150))
+            // screencapture wants points from the top left of the main display.
+            let top = NSScreen.screens.first?.frame.maxY ?? 0
+            let region = "\(Int(area.minX.rounded())),\(Int((top - area.maxY).rounded())),\(Int(area.width.rounded())),\(Int(area.height.rounded()))"
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            process.arguments = ["-i", "-x", url.path]
+            process.arguments = ["-x", "-R", region, url.path]
             process.terminationHandler = { _ in
                 let captured = FileManager.default.fileExists(atPath: url.path)
                 DispatchQueue.main.async {

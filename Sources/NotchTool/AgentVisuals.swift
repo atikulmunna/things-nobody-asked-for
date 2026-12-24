@@ -182,7 +182,7 @@ struct PhaseRing: View {
 
 /// PhaseRing's comet-tailed arc, turning once every 1.4 s as a Core Animation loop. Spinning it in
 /// SwiftUI redrew the whole notch 30 times a second while an agent worked.
-private struct SpinningArc: NSViewRepresentable {
+struct SpinningArc: NSViewRepresentable {
     var color: Color
     var size: CGFloat
 

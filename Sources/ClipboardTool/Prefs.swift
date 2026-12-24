@@ -32,6 +32,10 @@ final class Prefs: ObservableObject {
     @Published var copyScreenshots: Bool {
         didSet { defaults.set(copyScreenshots, forKey: "copyScreenshots") }
     }
+    /// Each screenshot's file path goes into the history too, just under the picture.
+    @Published var copyScreenshotPaths: Bool {
+        didSet { defaults.set(copyScreenshotPaths, forKey: "copyScreenshotPaths") }
+    }
     @Published var autoPaste: Bool {
         didSet { defaults.set(autoPaste, forKey: "autoPaste") }
     }
@@ -56,13 +60,14 @@ final class Prefs: ObservableObject {
         // Demo and test runs keep their settings apart from the real ones.
         defaults = Demo.isIsolated ? UserDefaults(suiteName: "io.github.atikulmunna.glassclip.demo")! : ToolStore.defaults
         defaults.register(defaults: [
-            "autoPaste": true, "copyScreenshots": true, "historyLimit": 50, "persistHistory": false, "position": PanelPosition.caret.rawValue,
+            "autoPaste": true, "copyScreenshots": true, "copyScreenshotPaths": true, "historyLimit": 50, "persistHistory": false, "position": PanelPosition.caret.rawValue,
         ])
         hotKey = defaults.data(forKey: "hotKey").flatMap { try? JSONDecoder().decode(KeyCombo.self, from: $0) }
             ?? .default
         emojiHotKey = defaults.data(forKey: "emojiHotKey").flatMap { try? JSONDecoder().decode(KeyCombo.self, from: $0) }
             ?? .defaultEmoji
         copyScreenshots = defaults.bool(forKey: "copyScreenshots")
+        copyScreenshotPaths = defaults.bool(forKey: "copyScreenshotPaths")
         autoPaste = defaults.bool(forKey: "autoPaste")
         historyLimit = defaults.integer(forKey: "historyLimit")
         persistHistory = defaults.bool(forKey: "persistHistory")

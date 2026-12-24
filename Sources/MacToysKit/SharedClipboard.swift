@@ -19,11 +19,14 @@ public final class SharedClipboard: ObservableObject {
         public let id: UUID
         public let content: Content
         public let date: Date
+        /// The app it was copied from, when known.
+        public let sourceBundleID: String?
 
-        public init(id: UUID, content: Content, date: Date) {
+        public init(id: UUID, content: Content, date: Date, sourceBundleID: String? = nil) {
             self.id = id
             self.content = content
             self.date = date
+            self.sourceBundleID = sourceBundleID
         }
     }
 

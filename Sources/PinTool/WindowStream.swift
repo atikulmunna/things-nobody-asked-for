@@ -293,3 +293,31 @@ extension IOSurface {
         return VisibleShape(left: CGFloat(l), top: CGFloat(t), right: CGFloat(r), bottom: CGFloat(b), radius: radii.min())
     }
 }
+
+extension CGImage {
+    /// The window's drawn shape in its own picture: transparent outside its rounded corners and any
+    /// margin, opaque inside, whatever colour it draws (unlike the display capture, where a window
+    /// that's black up to its edge can't be told from the background). In pixels, like VisibleShape.
+    func opaqueShape() -> IOSurface.VisibleShape? {
+        guard width > 40, height > 40,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
+        context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let data = context.data else { return nil }
+        let alpha = data.assumingMemoryBound(to: UInt8.self), w = width, h = height
+        // The context's rows run top to bottom in memory, like the picture.
+        func solid(_ x: Int, _ y: Int) -> Bool? { x >= 0 && y >= 0 && x < w && y < h ? alpha[y * w + x] > 127 : nil }
+        let limit = min(w / 4, h / 4, 80)
+        func scan(_ start: (Int, Int), _ step: (Int, Int)) -> Int? {
+            for i in 0..<limit { guard let on = solid(start.0 + step.0 * i, start.1 + step.1 * i) else { return nil }; if on { return i } }
+            return nil
+        }
+        let xs = [0.3, 0.5, 0.7].map { Int(Double(w) * $0) }, ys = [0.3, 0.5, 0.7].map { Int(Double(h) * $0) }
+        func inset(_ starts: [(Int, Int)], _ step: (Int, Int)) -> Int { starts.compactMap { scan($0, step) }.min() ?? 0 }
+        let l = inset(ys.map { (0, $0) }, (1, 0)), r = inset(ys.map { (w - 1, $0) }, (-1, 0))
+        let t = inset(xs.map { ($0, 0) }, (0, 1)), b = inset(xs.map { ($0, h - 1) }, (0, -1))
+        let corners: [((Int, Int), (Int, Int))] = [((l, t), (1, 1)), ((w - 1 - r, t), (-1, 1)), ((l, h - 1 - b), (1, -1)), ((w - 1 - r, h - 1 - b), (-1, -1))]
+        let radii = corners.compactMap { start, step in scan(start, step).map { (CGFloat($0) + 0.25) * (2 + 2.0.squareRoot()) } }
+        return IOSurface.VisibleShape(left: CGFloat(l), top: CGFloat(t), right: CGFloat(r), bottom: CGFloat(b), radius: radii.min())
+    }
+}

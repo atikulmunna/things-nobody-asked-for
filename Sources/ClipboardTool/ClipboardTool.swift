@@ -47,7 +47,7 @@ public final class ClipboardTool: Tool {
             watcher.onCapture = { [weak store] capture in store?.add(capture) }
             watcher.start()
 
-            screenshots.onScreenshot = { [weak self] png, _ in self?.copyScreenshot(png) }
+            screenshots.onScreenshot = { [weak self] png, url in self?.copyScreenshot(png, savedAt: url) }
             prefs.$copyScreenshots.sink { [weak self] enabled in
                 if enabled { self?.screenshots.start() } else { self?.screenshots.stop() }
             }.store(in: &subscriptions)
@@ -57,8 +57,9 @@ public final class ClipboardTool: Tool {
             }
             prefs.$hotKey.sink { HotKeyCenter.shared.set($0, for: .clipboard) }.store(in: &subscriptions)
             prefs.$emojiHotKey.sink { HotKeyCenter.shared.set($0, for: .emoji) }.store(in: &subscriptions)
-            shareWithNotch(store)
         }
+        // The notch shows this same history (in the demo, the sample items).
+        shareWithNotch(store)
 
         prefs.$historyLimit.dropFirst().sink { [weak store] limit in
             store?.trim(limit: limit)
@@ -128,16 +129,20 @@ public final class ClipboardTool: Tool {
         case .files:
             content = .files(item.fileURLs ?? [])
         }
-        return SharedClipboard.Entry(id: item.id, content: content, date: item.date)
+        return SharedClipboard.Entry(id: item.id, content: content, date: item.date, sourceBundleID: item.sourceBundleID)
     }
 
     /// A new screenshot goes on the clipboard, ready to paste, and into the history.
-    private func copyScreenshot(_ png: Data) {
+    private func copyScreenshot(_ png: Data, savedAt file: URL) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.writeObjects([PasteboardImage.item(png: png)])
         watcher.skipCurrentChange()
         guard !prefs.paused else { return }
+        // Where it was saved, just under the picture (captures are stored in order, the last on top).
+        if prefs.copyScreenshotPaths {
+            store?.add(Capture(kind: .text, text: file.path, sourceBundleID: "com.apple.screenshot.launcher", sourceAppName: "Screenshot"))
+        }
         store?.add(Capture(kind: .image, blobs: [Capture.Blob(type: NSPasteboard.PasteboardType.png.rawValue, data: png)],
                            sourceBundleID: "com.apple.screenshot.launcher", sourceAppName: "Screenshot"))
     }

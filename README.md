@@ -7,7 +7,7 @@
 <p align="center">Small tools that make the Mac work the way I want, in one menu bar app, like PowerToys on Windows.</p>
 
 <p align="center">
-  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mactoys-v1.0.8/macToys-1.0.8.dmg"><img src="docs/download.png" width="208" alt="Download macToys for Mac"></a>
+  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mactoys-v1.0.9/macToys-1.0.9.dmg"><img src="docs/download.png" width="208" alt="Download macToys for Mac"></a>
 </p>
 
 <p align="center">
@@ -52,7 +52,7 @@ copied. Click an item, or move with ↑↓ and press ↩, and it's pasted where 
 - **Emoji** (⌃⌥E, or ⇥ in the panel): search by name or keyword, browse by category with recent ones
   first, pick a skin tone. Emoji are typed straight into the app, so your clipboard is left alone.
 - **Screenshots**, as on Windows: every screenshot is still saved and is also copied, ready to
-  paste. macOS writes a screenshot only once its floating thumbnail goes away, so Settings can turn
+  paste. Its file path goes into the history too, just under the picture (Settings can turn that off). macOS writes a screenshot only once its floating thumbnail goes away, so Settings can turn
   the thumbnail off.
 - Passwords are never recorded (password managers mark them as secret), though ⌘V still pastes them. History stays on this Mac.
 
@@ -185,7 +185,7 @@ numbers to Glass Notch. No credentials are read.
 
 ## Install
 
-Download `macToys-1.0.8.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.8),
+Download `macToys-1.0.9.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.9),
 open it and drag macToys into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then

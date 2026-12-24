@@ -393,8 +393,21 @@ final class PinnedWindow: Identifiable {
     }
 
     /// Finds the window's drawn shape in its first frames: its corner radius, and how far it sits
-    /// inside its frame. In the capture, everything but the window is pure black.
+    /// inside its frame. The window's own picture (with transparency) is used when macOS gives it, so a
+    /// window that's black up to its edge (a WhatsApp call) measures right. Otherwise the display
+    /// capture is read, in which everything but the window is pure black.
     private func measureShape(in frame: WindowStream.Frame) {
+        if let image = LegacyCapture.image(of: windowID), let shape = image.opaqueShape() {
+            shapeMeasured = true
+            let scale = CGFloat(image.width) / max(1, bounds.width)
+            func points(_ pixels: CGFloat) -> CGFloat { pixels / scale <= 20 ? pixels / scale : 0 }
+            visibleInsets = NSEdgeInsets(top: points(shape.top), left: points(shape.left),
+                                         bottom: points(shape.bottom), right: points(shape.right))
+            if let radius = shape.radius, radius / scale <= 40 { cornerRadius = radius / scale }
+            Trace.log("\(displayName): corners \(cornerRadius.map { String(format: "%.1f", $0) } ?? "unknown") pt, drawn inset L\(visibleInsets.left) T\(visibleInsets.top) R\(visibleInsets.right) B\(visibleInsets.bottom) pt (from its transparency)")
+            restyle()
+            return
+        }
         let surface = frame.surface
         let scale = CGFloat(surface.width) / frame.area.width
         let window = CGRect(x: (bounds.minX - frame.area.minX) * scale, y: (bounds.minY - frame.area.minY) * scale,

@@ -108,26 +108,9 @@ struct ExpandedView: View {
                     .help("Clear clipboard history")
             }
         case .agents:
-            HStack(spacing: 8) {
-                if agents.sessions.count > 1 {
-                    SessionSwitcher(model: model, sessions: Array(agents.sessions.prefix(5)))
-                }
-                if agents.workingCount > 0 {
-                    Text("\(agents.workingCount) running")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(AgentPhase.done.color)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(Capsule().fill(AgentPhase.done.color.opacity(0.16)))
-                }
-            }
+            AgentHeader(model: model, sessions: Array(agents.sessions.prefix(5)), working: agents.workingCount)
         case .screenshots:
-            HStack(spacing: 5) {
-                IconButton(symbol: "text.viewfinder", pointSize: 14.5, box: 31, filled: true, action: screenshots.captureText)
-                    .help("Capture text from an area of the screen")
-                IconButton(symbol: "camera.viewfinder", pointSize: 14.5, box: 31, filled: true, action: screenshots.captureArea)
-                    .help("Capture an area of the screen")
-            }
+            CaptureButtons(screenshots: screenshots)
         }
     }
 }
@@ -138,6 +121,8 @@ struct TabBar: View {
     var agentsWorking: Bool
     var onCall: Bool = false
     let namespace: Namespace.ID
+
+    @State private var hovered: NotchTab?
 
     var body: some View {
         HStack(spacing: 2) {
@@ -151,10 +136,14 @@ struct TabBar: View {
                         .foregroundStyle(callTab ? Color.green : (selected ? Color.primary : Color.secondary))
                         .frame(width: 27, height: 26)
                         .background {
+                            // The selected tab sits in a Liquid Glass capsule that slides between them.
                             if selected {
                                 Capsule()
-                                    .fill(Color.primary.opacity(0.16))
+                                    .fill(.clear)
+                                    .liquidGlass(in: Capsule())
                                     .matchedGeometryEffect(id: "selectedTab", in: namespace)
+                            } else if hovered == tab {
+                                Capsule().fill(Color.primary.opacity(0.08))
                             }
                         }
                         .overlay(alignment: .topTrailing) {
@@ -166,6 +155,7 @@ struct TabBar: View {
                 }
                 .buttonStyle(.plain)
                 .help(tab.title)
+                .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovered = inside ? tab : (hovered == tab ? nil : hovered) } }
             }
         }
     }
@@ -190,13 +180,88 @@ private struct TabIcon: View {
     }
 }
 
+/// Capture Text and Capture Area side by side with a hairline between them, each lighting up
+/// under the pointer.
+struct CaptureButtons: View {
+    @ObservedObject var screenshots: ScreenshotService
+    @State private var hovered: String?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            item("text.viewfinder", help: "Copy the text in an area of the screen", action: screenshots.captureText)
+            Rectangle().fill(Color.primary.opacity(0.18)).frame(width: 1, height: 14)
+            item("rectangle.dashed", help: "Capture an area of the screen", action: screenshots.captureArea)
+        }
+        .frame(height: 30)
+    }
+
+    private func item(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .symbolRenderingMode(.hierarchical)
+                .font(.system(size: 13.5, weight: .medium))
+                .frame(width: 32, height: 24)
+                .background(Capsule().fill(Color.primary.opacity(hovered == symbol ? 0.14 : 0)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovered = inside ? symbol : (hovered == symbol ? nil : hovered) } }
+    }
+}
+
+/// The session dots and the running badge: a spinning ring and how many sessions are working. The
+/// corner beside the notch is narrow (about 120 pt), so with many sessions the dots close up.
+struct AgentHeader: View {
+    @ObservedObject var model: NotchModel
+    let sessions: [AgentSession]
+    let working: Int
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(dot: 12, spacing: 5)
+            row(dot: 9, spacing: 2)
+        }
+    }
+
+    private func row(dot: CGFloat, spacing: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            if sessions.count > 1 {
+                SessionSwitcher(model: model, sessions: sessions, cell: dot, spacing: spacing)
+            }
+            if working > 0 {
+                let tint = AgentPhase.done.color
+                HStack(spacing: 5) {
+                    // Spun by Core Animation, so the loop costs the app nothing per frame.
+                    Circle()
+                        .stroke(tint.opacity(0.25), lineWidth: 1.6)
+                        .frame(width: 10, height: 10)
+                        .overlay(SpinningArc(color: tint, size: 10))
+                    Text("\(working)")
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .lineLimit(1)
+                        .foregroundStyle(tint)
+                }
+                .padding(.leading, 6)
+                .padding(.trailing, 7)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(tint.opacity(0.16)))
+                .help("\(working) running")
+            }
+        }
+        .fixedSize()
+    }
+}
+
 /// One dot per session, colored by phase; click to show that session.
 struct SessionSwitcher: View {
     @ObservedObject var model: NotchModel
     let sessions: [AgentSession]
+    var cell: CGFloat = 12
+    var spacing: CGFloat = 5
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: spacing) {
             ForEach(sessions) { session in
                 let selected = (model.selectedAgentID ?? sessions.first?.id) == session.id
                 Button {
@@ -205,7 +270,7 @@ struct SessionSwitcher: View {
                     Circle()
                         .fill(session.phase.color.opacity(selected ? 1 : 0.45))
                         .frame(width: selected ? 8 : 6, height: selected ? 8 : 6)
-                        .frame(width: 12, height: 18)
+                        .frame(width: cell, height: 18)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

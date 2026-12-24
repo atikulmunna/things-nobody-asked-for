@@ -125,8 +125,10 @@ final class CallMonitor: ObservableObject {
             lastUsers = users
             notchTrace("call: microphone in use by \(users.isEmpty ? "nobody" : users.joined(separator: ", "))")
         }
-        let match = users.lazy.compactMap { Self.app(for: $0, in: Self.callApps) }.first
+        var match = users.lazy.compactMap { Self.app(for: $0, in: Self.callApps) }.first
             ?? users.lazy.compactMap { Self.app(for: $0, in: Self.browsers) }.first
+        // A call just ended from the notch: its app may hold the microphone a moment longer.
+        if let quiet = endedFromNotch, Date() < quiet.until, match == quiet.bundleID { match = nil }
 
         if let bundleID = match {
             endTask?.cancel()
@@ -155,6 +157,9 @@ final class CallMonitor: ObservableObject {
         }
         schedulePolling()
     }
+
+    /// The app whose call was just ended from the notch, ignored until then.
+    private var endedFromNotch: (bundleID: String, until: Date)?
 
     private func callEnded() {
         notchTrace("call: ended")
@@ -273,10 +278,20 @@ final class CallMonitor: ObservableObject {
         guard let call, ensureAccessibility(),
               let pid = NSRunningApplication.runningApplications(withBundleIdentifier: call.bundleID).first?.processIdentifier
         else { return }
+        let bundleID = call.bundleID, started = Date()
         Task { @MainActor [weak self] in
             let pressed = await Task.detached(priority: .userInitiated) { CallMonitor.pressEndButton(pid: pid) }.value
+            notchTrace("call: End \(pressed ? "pressed" : "not found") after \(Int(Date().timeIntervalSince(started) * 1000)) ms")
             if pressed {
                 self?.onToast?("phone.down.fill", "Ended", true)
+                // The notch lets go of the call now, not once the microphone has been quiet for a while.
+                // If the microphone is still in use after a few seconds, it's still a call.
+                self?.endedFromNotch = (bundleID, Date().addingTimeInterval(4))
+                self?.endTask?.cancel()
+                self?.endTask = nil
+                self?.callEnded()
+                // Meeting apps that ask "Leave meeting?" get that pressed too, without holding anything up.
+                Task.detached(priority: .userInitiated) { CallMonitor.pressLeaveConfirmation(pid: pid) }
             } else {
                 // No End button found: bring the app forward so it can be ended there.
                 self?.onToast?("phone.fill", "Open app", false)
@@ -325,31 +340,44 @@ final class CallMonitor: ObservableObject {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 1.0)
         guard let button = findButton(in: app, minimumScore: 1) else { return false }
-        guard AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else { return false }
+        return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+    }
+
+    nonisolated private static func pressLeaveConfirmation(pid: pid_t) {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 1.0)
         Thread.sleep(forTimeInterval: 0.7)
         if let confirm = findButton(in: app, minimumScore: 70, confirmOnly: true) {
             AXUIElementPerformAction(confirm, kAXPressAction as CFString)
         }
-        return true
     }
 
     nonisolated private static func findButton(in app: AXUIElement, minimumScore: Int, confirmOnly: Bool = false) -> AXUIElement? {
-        guard let windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+        guard var windows = attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+        // A call usually has a window of its own: look there before the (large) main window.
+        if let main = attribute(app, kAXMainWindowAttribute), let index = windows.firstIndex(where: { CFEqual($0, main) }) {
+            windows.append(windows.remove(at: index))
+        }
         var best: (element: AXUIElement, score: Int)?
         var visited = 0
+        // The best a label can score: stop looking once a button has it.
+        let certain = confirmOnly ? 90 : 100
+        // One request per element for everything needed, rather than one per attribute.
+        let names = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXIdentifierAttribute, kAXChildrenAttribute] as CFArray
 
         func visit(_ element: AXUIElement, depth: Int) {
-            guard visited < 6000, depth < 30 else { return }
+            guard visited < 6000, depth < 30, (best?.score ?? 0) < certain else { return }
             visited += 1
-            if attribute(element, kAXRoleAttribute) as? String == kAXButtonRole as String {
-                let label = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXIdentifierAttribute]
-                    .compactMap { attribute(element, $0) as? String }
-                    .joined(separator: " ")
+            var values: CFArray?
+            guard AXUIElementCopyMultipleAttributeValues(element, names, AXCopyMultipleAttributeOptions(rawValue: 0), &values) == .success,
+                  let list = values as? [AnyObject], list.count == 6 else { return }
+            if list[0] as? String == kAXButtonRole as String {
+                let label = list[1...4].compactMap { $0 as? String }.joined(separator: " ")
                 if let score = score(label, confirmOnly: confirmOnly), score >= minimumScore, score > (best?.score ?? 0) {
                     best = (element, score)
                 }
             }
-            for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+            for child in list[5] as? [AXUIElement] ?? [] {
                 visit(child, depth: depth + 1)
             }
         }

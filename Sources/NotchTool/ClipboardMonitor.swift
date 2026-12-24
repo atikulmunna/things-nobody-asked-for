@@ -20,11 +20,17 @@ final class ClipboardMonitor: ObservableObject {
         let id: UUID
         let content: Content
         let date: Date
+        /// The app it was copied from, when known.
+        var sourceBundleID: String?
+        /// An image's size in pixels, when known.
+        var pixelSize: CGSize?
 
-        init(id: UUID = UUID(), content: Content, date: Date = Date()) {
+        init(id: UUID = UUID(), content: Content, date: Date = Date(), sourceBundleID: String? = nil, pixelSize: CGSize? = nil) {
             self.id = id
             self.content = content
             self.date = date
+            self.sourceBundleID = sourceBundleID
+            self.pixelSize = pixelSize
         }
     }
 
@@ -82,12 +88,15 @@ final class ClipboardMonitor: ObservableObject {
         thumbnails = thumbnails.filter { ids.contains($0.key) }
         items = sharedEntries.map { entry in
             let content: Content
+            var pixelSize: CGSize?
             switch entry.content {
             case .text(let text): content = .text(text)
             case .files(let urls): content = .files(urls)
-            case .image(let url, let size): content = .image(thumbnail(for: entry.id, url: url, size: size))
+            case .image(let url, let size):
+                content = .image(thumbnail(for: entry.id, url: url, size: size))
+                pixelSize = size == .zero ? nil : size
             }
-            return Item(id: entry.id, content: content, date: entry.date)
+            return Item(id: entry.id, content: content, date: entry.date, sourceBundleID: entry.sourceBundleID, pixelSize: pixelSize)
         }
     }
 
@@ -174,7 +183,9 @@ final class ClipboardMonitor: ObservableObject {
 
     private func add(_ content: Content) {
         removeDuplicates(of: content)
-        items.insert(Item(content: content), at: 0)
+        var pixelSize: CGSize?
+        if case .image(let image) = content, let rep = image.representations.first { pixelSize = CGSize(width: rep.pixelsWide, height: rep.pixelsHigh) }
+        items.insert(Item(content: content, sourceBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, pixelSize: pixelSize), at: 0)
         // Bound memory: few images, limited history.
         var images = 0
         items.removeAll { item in

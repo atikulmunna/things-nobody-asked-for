@@ -41,12 +41,17 @@ final class GlassRenderer {
 
     private let queue: MTLCommandQueue
     private let lens, face: MTLRenderPipelineState
-    private var frames: [Frame] = []
-    private var next = 0
+    /// Three sets, so a frame is never drawn into while Core Animation still shows it. While the ring
+    /// rests, the two not on screen are freed (`releaseSpares`, about 27 MB) and made again on wake.
+    private var frames: [Frame?] = [nil, nil, nil]
+    private var next = 0, shown: Int?
+    private let device: MTLDevice
+    private let pixels: (w: Int, h: Int, W: Int, H: Int)
 
     init?(size: CGSize, scale: CGFloat) {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
         self.queue = queue
+        self.device = device
         do {
             let library = try device.makeLibrary(source: shaderSource, options: nil)
             func pipeline(_ name: String, _ formats: [MTLPixelFormat]) throws -> MTLRenderPipelineState {
@@ -58,16 +63,28 @@ final class GlassRenderer {
             lens = try pipeline("lensFragment", [.rgba16Float, .bgra8Unorm])
             face = try pipeline("faceFragment", [.bgra8Unorm, .bgra8Unorm])
         } catch { NSLog("Glass Ring: shader error %@", "\(error)"); return nil }
-        let w = Int(size.width), h = Int(size.height), W = Int(size.width * scale), H = Int(size.height * scale)
-        for _ in 0..<3 {
-            guard let map = Target(device: device, width: w, height: h, format: .rgba16Float), let frost = Target(device: device, width: w, height: h, format: .bgra8Unorm),
-                  let face = Target(device: device, width: W, height: H, format: .bgra8Unorm), let mask = Target(device: device, width: W, height: H, format: .bgra8Unorm) else { return nil }
-            frames.append(Frame(map: map, frost: frost, face: face, mask: mask))
-        }
+        pixels = (Int(size.width), Int(size.height), Int(size.width * scale), Int(size.height * scale))
+        guard let first = makeFrame() else { return nil }
+        frames[0] = first
+    }
+
+    private func makeFrame() -> Frame? {
+        let (w, h, W, H) = pixels
+        guard let map = Target(device: device, width: w, height: h, format: .rgba16Float), let frost = Target(device: device, width: w, height: h, format: .bgra8Unorm),
+              let face = Target(device: device, width: W, height: H, format: .bgra8Unorm), let mask = Target(device: device, width: W, height: H, format: .bgra8Unorm) else { return nil }
+        return Frame(map: map, frost: frost, face: face, mask: mask)
+    }
+
+    /// Frees the sets not on screen; the ring is resting.
+    func releaseSpares() {
+        for i in frames.indices where i != shown { frames[i] = nil }
     }
 
     func render(_ uniforms: GlassUniforms) -> Frame? {
-        let frame = frames[next]; next = (next + 1) % frames.count
+        let index = next; next = (next + 1) % frames.count
+        if frames[index] == nil { frames[index] = makeFrame() }
+        guard let frame = frames[index] else { return nil }
+        shown = index
         guard let buffer = queue.makeCommandBuffer() else { return nil }
         var u = uniforms
         for (state, a, b) in [(lens, frame.map, frame.frost), (face, frame.face, frame.mask)] {

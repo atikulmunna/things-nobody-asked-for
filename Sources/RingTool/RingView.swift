@@ -136,7 +136,8 @@ final class RingView: NSView, NSDraggingSource {
 
     // MARK: - Opening and closing
 
-    func wake() { awakeUntil = CACurrentMediaTime() + 1.4; if link?.isPaused == true { last = 0; link?.isPaused = false } }
+    private var spareWork: DispatchWorkItem?
+    func wake() { awakeUntil = CACurrentMediaTime() + 1.4; spareWork?.cancel(); spareWork = nil; if link?.isPaused == true { last = 0; link?.isPaused = false } }
     private func after(_ slot: ReferenceWritableKeyPath<RingView, DispatchWorkItem?>, _ delay: Double, _ body: @escaping @MainActor () -> Void) {
         self[keyPath: slot]?.cancel()
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?[keyPath: slot] = nil; body(); self?.wake() } }
@@ -426,7 +427,16 @@ final class RingView: NSView, NSDraggingSource {
     @objc private func tick(_ link: CADisplayLink) {
         let now = CACurrentMediaTime(), dt = last == 0 ? 1.0 / 60 : min(0.032, now - last); last = now
         advance(dt)
-        if now > awakeUntil, press == nil, dragPoint == nil, !isMoving { link.isPaused = true }
+        if now > awakeUntil, press == nil, dragPoint == nil, !isMoving {
+            link.isPaused = true
+            // Spare buffers go after a longer rest, so passing near the edge doesn't keep remaking them.
+            spareWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated { if self?.link?.isPaused == true { self?.renderer.releaseSpares() } }
+            }
+            spareWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
+        }
     }
 
     private func advance(_ dt: Double) {

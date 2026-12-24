@@ -34,7 +34,7 @@ enum NotchTab: String, CaseIterable, Identifiable {
         switch self {
         case .media: "music.note"
         case .clipboard: "list.clipboard"
-        case .agents: "sparkles"
+        case .agents: "sparkle" // one smooth star; "sparkles" was three spiky ones
         case .screenshots: "photo.stack"
         }
     }
@@ -95,7 +95,7 @@ final class NotchModel: ObservableObject {
         switch tab {
         case .media, .screenshots: 80
         case .agents: 94
-        case .clipboard: 140
+        case .clipboard: 180
         }
     }
 

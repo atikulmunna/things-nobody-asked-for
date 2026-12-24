@@ -230,20 +230,75 @@ struct IconButton: View {
     @State private var taps = 0
 
     var body: some View {
-        Button {
-            if bounceOnTap { taps += 1 }
-            action()
-        } label: {
-            Image(systemName: symbol)
-                .symbolRenderingMode(.hierarchical)
-                .font(.system(size: pointSize, weight: .semibold))
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce.byLayer, value: taps)
+        switch ButtonLook.current {
+        case .glass:
+            if #available(macOS 26, *) {
+                Button(action: tap) { glyph(weight: .medium).frame(width: box - 8, height: box - 8) }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+            } else {
+                classic
+            }
+        case .plain:
+            Button(action: tap) { glyph(weight: .medium).frame(width: box, height: box).contentShape(Circle()) }
+                .buttonStyle(PlainSymbolStyle(hovering: hovering))
+                .trackHover($hovering)
+        case .classic:
+            classic
+        }
+    }
+
+    private var classic: some View {
+        Button(action: tap) {
+            glyph(weight: .semibold)
                 .frame(width: box, height: box)
                 .contentShape(Circle())
         }
         .buttonStyle(PressableStyle(hovering: hovering, resting: filled ? 0.09 : 0))
         .trackHover($hovering)
+    }
+
+    private func tap() {
+        if bounceOnTap { taps += 1 }
+        action()
+    }
+
+    private func glyph(weight: Font.Weight) -> some View {
+        Image(systemName: symbol)
+            .symbolRenderingMode(.hierarchical)
+            .font(.system(size: pointSize, weight: weight))
+            .contentTransition(.symbolEffect(.replace))
+            .symbolEffect(.bounce.byLayer, value: taps)
+    }
+}
+
+/// How the notch's icon buttons look: bare symbols, like Control Center's Now Playing.
+/// `GLASSNOTCH_BUTTONS=classic|glass` shows the earlier platters or macOS 26's glass buttons instead.
+enum ButtonLook {
+    case classic, glass, plain
+    static let current: ButtonLook = {
+        switch ProcessInfo.processInfo.environment["GLASSNOTCH_BUTTONS"] {
+        case "glass": .glass
+        case "classic": .classic
+        default: .plain
+        }
+    }()
+}
+
+/// Like the Now Playing controls in Control Center: a bare symbol, with Liquid Glass under it only
+/// while the pointer is over it, and dimming (not shrinking) while pressed.
+struct PlainSymbolStyle: ButtonStyle {
+    var hovering: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.primary)
+            .opacity(configuration.isPressed ? 0.55 : 1)
+            .background {
+                if hovering { Circle().fill(.clear).liquidGlass(in: Circle()).transition(.opacity) }
+            }
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.18), value: hovering)
     }
 }
 
