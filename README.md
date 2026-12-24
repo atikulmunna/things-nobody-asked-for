@@ -50,8 +50,9 @@ Click **Edit** (⌘E) to drag pins into order or unpin them.
 Jobs and steps with their times, the log of each finished job, and the files the run produced, which you
 can save to your Mac. If something failed, **run the failed jobs again** from here.
 
-To hear about runs while you're in another app, turn on **Tell Me When Runs Finish** in the Mergrove menu. It covers
-your pinned repositories and works while Mergrove is open, also when it's minimized. Closing its window quits it.
+To hear about runs while you're in another app, turn on **Tell Me When Runs Finish** in the Mergrove menu and click
+**Allow** when macOS asks. It covers your pinned repositories and works while Mergrove is open, also when it's
+minimized. Closing its window quits it.
 
 ### Pull requests and issues
 

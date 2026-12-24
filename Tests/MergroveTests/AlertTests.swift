@@ -5,7 +5,7 @@ import Testing
 /// Alerts about finished runs. macOS's part is replaced, because it works only for a real app.
 extension OneAtATime { @MainActor @Suite(.serialized) struct AlertTests {
     let store: Store, kept: UserDefaults
-    final class Seen { var alerts: [Alert] = [], asked = 0, takenBack = 0, allowed = true, inFront = false }
+    final class Seen { var alerts: [Alert] = [], asked = 0, takenBack = 0, allowed = true, inFront = false, permission = Alerts.Permission.unasked, settings = 0 }
     let seen = Seen()
 
     init() throws {
@@ -15,7 +15,9 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct AlertTests {
         kept = try #require(UserDefaults(suiteName: "mergrove-tests-alerts"))
         kept.removePersistentDomain(forName: "mergrove-tests-alerts")
         store = Store(environment: ["MERGROVE_PINS": "a/b"], client: GitHubClient(token: "test", config: config), defaults: kept)
-        store.alerts.ask = { [seen] in seen.asked += 1; return seen.allowed }
+        store.alerts.permission = { [seen] in seen.permission }
+        store.alerts.ask = { [seen] in seen.asked += 1; seen.permission = seen.allowed ? .allowed : .refused; return seen.allowed }
+        store.alerts.openSettings = { [seen] in seen.settings += 1 }
         store.alerts.send = { [seen] in if seen.allowed { seen.alerts.append($0) }; return seen.allowed }
         store.alerts.takeBack = { [seen] in seen.takenBack += 1 }
         store.alerts.inFront = { [seen] in seen.inFront }
@@ -78,11 +80,44 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct AlertTests {
     @Test func withoutPermissionItStaysOff() async throws {
         seen.allowed = false
         await store.tellMe(true)
-        #expect(!store.alerts.on && store.notice?.text == Alerts.refused && store.notice?.passed == false)
+        #expect(!store.alerts.on && !store.alerts.wanted && store.notice == nil)
         // Allowed at first, and forbidden later in System Settings: the menu must not go on saying it's on.
         seen.allowed = true; await store.tellMe(true); seen.allowed = false
         try await look(Self.run(1, nil)); try await look(Self.run(1, "success"))
-        #expect(seen.alerts.isEmpty && !store.alerts.on && store.notice?.text == Alerts.refused)
+        #expect(seen.alerts.isEmpty && !store.alerts.on && store.notice?.opensSettings == true && store.notice?.passed == false)
+    }
+
+    @Test func itSaysThatMacOSIsAsking() async throws {
+        store.alerts.ask = { [seen] in while seen.asked == 0 { try? await Task.sleep(for: .milliseconds(5)) }; return true }
+        let turning = Task { await store.tellMe(true) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(store.notice?.waits == true && !store.alerts.on)
+        store.clearNotice(); #expect(store.notice != nil)
+        seen.asked = 1; await turning.value
+        #expect(store.alerts.on && store.notice?.waits == false && store.notice?.passed == true)
+    }
+
+    /// Mergrove quit while macOS was asking, so macOS said no by itself.
+    @Test func allowedLaterInSystemSettings() async throws {
+        seen.allowed = false; seen.permission = .refused
+        await store.tellMe(true)
+        #expect(!store.alerts.on && store.alerts.wanted && store.notice?.opensSettings == true && store.notice?.passed == false)
+        store.notice = nil; await store.checkAlerts()
+        #expect(!store.alerts.on && store.notice == nil)
+        seen.permission = .allowed; await store.checkAlerts()
+        #expect(store.alerts.on && store.notice?.passed == true)
+        // Coming back again isn't news.
+        store.notice = nil; await store.checkAlerts(); #expect(store.alerts.on && store.notice == nil)
+        // Forbidden there again: the menu no longer says they're on, but the wish stays for next time.
+        seen.permission = .refused; await store.checkAlerts()
+        #expect(!store.alerts.on && Alerts(defaults: kept, demo: false).wanted)
+    }
+
+    @Test func notWantedStaysOffWhateverMacOSAllows() async throws {
+        seen.permission = .allowed; await store.checkAlerts()
+        #expect(!store.alerts.on && store.notice == nil && seen.asked == 0)
+        await store.tellMe(true); await store.tellMe(false); await store.checkAlerts()
+        #expect(!store.alerts.on && !store.alerts.wanted)
     }
 
     @Test func aClickOpensTheRun() async throws {

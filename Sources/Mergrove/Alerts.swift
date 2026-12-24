@@ -10,36 +10,59 @@ struct Alert: Equatable, Sendable {
 /// Tells you about finished runs while Mergrove isn't in front. Off until you turn it on.
 @MainActor @Observable
 final class Alerts {
-    static let refused = "macOS doesn't allow alerts from Mergrove. You can change that in System Settings › Notifications"
+    enum Permission { case unasked, allowed, refused }
+    /// What turning them on came to. Declined is your own answer to macOS's question; blocked is macOS answering for you.
+    enum Outcome { case on, off, declined, blocked }
 
-    private(set) var on: Bool { didSet { defaults.set(on, forKey: "alerts"); stayAwake() } }
+    /// What you chose in the menu. It's kept while macOS doesn't allow alerts, so they start by themselves once it does.
+    private(set) var wanted: Bool { didSet { defaults.set(wanted, forKey: "alerts") } }
+    private(set) var on: Bool { didSet { stayAwake() } }
     private let defaults: UserDefaults
     @ObservationIgnored private var awake: (any NSObjectProtocol)?
     // What only macOS can do, and only for a real app. Tests put something else in its place.
+    @ObservationIgnored var permission: () async -> Permission = { await AlertCenter.shared.permission() }
     @ObservationIgnored var ask: () async -> Bool = { await AlertCenter.shared.ask() }
     /// Answers whether macOS allows it.
     @ObservationIgnored var send: (Alert) async -> Bool = { await AlertCenter.shared.send($0) }
     @ObservationIgnored var takeBack: () -> Void = { AlertCenter.shared.takeBack() }
     @ObservationIgnored var inFront: () -> Bool = { NSApplication.shared.isActive }
+    @ObservationIgnored var openSettings: () -> Void = {
+        if let page = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")") { NSWorkspace.shared.open(page) }
+    }
 
     init(defaults: UserDefaults, demo: Bool) {
         self.defaults = defaults
+        wanted = !demo && defaults.bool(forKey: "alerts")
+        // Until macOS has been asked, which is the first thing the app does.
         on = !demo && defaults.bool(forKey: "alerts")
         stayAwake()
     }
 
-    /// macOS asks for permission the first time. Returns what went wrong, if anything did.
-    func turn(_ wanted: Bool) async -> String? {
-        if wanted, await !ask() { return Self.refused }
-        if !wanted { clear() }
-        on = wanted
-        return nil
-    }
-    func tell(_ alert: Alert) async -> String? {
-        guard on, !inFront() else { return nil }
-        if await send(alert) { return nil }
+    /// macOS asks for permission once. If Mergrove quits before the answer, macOS takes that as a no and never asks again.
+    func turn(_ wanted: Bool) async -> Outcome {
+        guard wanted else { clear(); self.wanted = false; on = false; return .off }
+        self.wanted = true
+        let first = await permission() == .unasked
+        if await ask() { on = true; return .on }
         on = false
-        return Self.refused
+        if first { self.wanted = false }
+        return first ? .declined : .blocked
+    }
+    /// The answer can change in System Settings while you're away. Returns whether that has just turned them on.
+    func check() async -> Bool {
+        guard wanted else { return false }
+        let allowed = await permission() == .allowed, news = allowed && !on
+        // You may have turned them off in the meantime.
+        guard wanted else { return false }
+        if on != allowed { on = allowed }
+        return news
+    }
+    /// Returns false when macOS no longer allows it.
+    func tell(_ alert: Alert) async -> Bool {
+        guard on, !inFront() else { return true }
+        if await send(alert) { return true }
+        on = false
+        return false
     }
     /// Takes the ones already shown out of Notification Center.
     func clear() { if on { takeBack() } }
@@ -62,6 +85,14 @@ final class Alerts {
     func listen(_ open: @escaping (_ repo: String, _ run: Int) -> Void) {
         self.open = open
         center?.delegate = self
+    }
+    func permission() async -> Alerts.Permission {
+        guard let center else { return .refused }
+        return switch await center.notificationSettings().authorizationStatus {
+        case .notDetermined: .unasked
+        case .denied: .refused
+        default: .allowed
+        }
     }
     func ask() async -> Bool { (try? await center?.requestAuthorization(options: .alert)) ?? false }
     func send(_ alert: Alert) async -> Bool {

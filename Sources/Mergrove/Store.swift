@@ -14,6 +14,10 @@ struct HomeSize: Equatable, Sendable {
 /// A line of news at the bottom of the window. Clicking it opens what it is about.
 struct Notice: Equatable {
     let text: String, passed: Bool, route: Route?
+    /// For news about alerts: a click opens macOS's settings for them.
+    var opensSettings = false
+    /// Stays until there is an answer, instead of a few seconds.
+    var waits = false
     let at = Date.now
 }
 
@@ -199,9 +203,20 @@ final class Store {
 
     /// Turns the alerts about finished runs on or off.
     func tellMe(_ wanted: Bool) async {
-        if let problem = await alerts.turn(wanted) { say(problem, passed: false) }
-        else if wanted { say("Mergrove tells you when runs finish, as long as it's open") }
+        if wanted, await alerts.permission() == .unasked {
+            notice = Notice(text: "Click Allow in macOS's question at the top right", passed: true, route: nil, opensSettings: true, waits: true)
+        }
+        switch await alerts.turn(wanted) {
+        case .on: saysAlertsAreOn()
+        case .off: break
+        case .declined: notice = nil
+        case .blocked: saysAlertsAreBlocked()
+        }
     }
+    /// Coming back to Mergrove may mean coming back from System Settings.
+    func checkAlerts() async { if await alerts.check() { saysAlertsAreOn() } }
+    private func saysAlertsAreOn() { say("Keep Mergrove open to hear about finished runs while you're in another app") }
+    private func saysAlertsAreBlocked() { notice = Notice(text: "macOS blocks Mergrove's alerts. Click here to allow them", passed: false, route: nil, opensSettings: true) }
     /// Opens what an alert was about.
     func openRun(_ run: Int, of repo: String) {
         let route = Route.run(repo, run)
@@ -430,9 +445,10 @@ final class Store {
         }
         let name = cardTitle(repos[id] ?? Repo(id: id))
         say("\(name): \(text)", passed: run.phase == .passed, route: .run(id, run.id))
-        Task { if let problem = await alerts.tell(Alert(title: name, text: text, repo: id, run: run.id)) { say(problem, passed: false) } }
+        Task { if await !alerts.tell(Alert(title: name, text: text, repo: id, run: run.id)) { saysAlertsAreBlocked() } }
     }
     func clearNotice() {
-        if let notice, Date.now.timeIntervalSince(notice.at) > 7 { self.notice = nil }
+        // Something to click needs more time than something to read.
+        if let notice, !notice.waits, Date.now.timeIntervalSince(notice.at) > (notice.opensSettings ? 20 : 7) { self.notice = nil }
     }
 }

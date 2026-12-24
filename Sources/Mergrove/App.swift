@@ -20,6 +20,8 @@ struct MergroveApp: App {
                 .frame(minWidth: 860, minHeight: 520)
                 .preferredColorScheme(.dark)
                 .tint(Palette.blue)
+                .task { await store.checkAlerts() }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await store.checkAlerts() } }
         }
         .defaultSize(width: 1180, height: 720)
         .commands {
@@ -170,9 +172,9 @@ private struct Notices: View {
     var body: some View {
         ZStack {
             if let notice = store.notice {
-                Button { if let route = notice.route { store.open(route) }; store.notice = nil } label: {
+                Button { if let route = notice.route { store.open(route) } else if notice.opensSettings { store.alerts.openSettings() }; store.notice = nil } label: {
                     HStack(spacing: 9) {
-                        Ring(notice.passed ? .passed : .failed, size: 15)
+                        Ring(notice.waits ? .waiting : notice.passed ? .passed : .failed, size: 15)
                         pill(notice.text)
                     }
                     .modifier(Glass())
