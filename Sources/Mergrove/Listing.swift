@@ -44,9 +44,9 @@ struct EndRow: View {
 
     var body: some View {
         Row(height: 44) { if !loading { action() } } content: {
-            Group { if loading { ProgressView().controlSize(.mini) } else { Image(systemName: symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.aqua) } }
+            Group { if loading { ProgressView().controlSize(.mini) } else { Image(systemName: symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.blue) } }
                 .frame(width: 18).accessibilityHidden(true)
-            Text(title).foregroundStyle(Palette.aqua)
+            Text(title).foregroundStyle(Palette.blue)
             Text(shown).font(.small).foregroundStyle(Palette.lichen).monospacedDigit()
         }
     }

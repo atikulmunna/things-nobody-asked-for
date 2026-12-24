@@ -75,10 +75,10 @@ import WebKit
     """
 
     /// For the parts of a chart, which need telling apart. All are light enough for dark writing.
-    static let pigments: [UInt32] = [0x5AD7F2, 0xF2C063, 0x4FCB8D, 0xFF9D7A, 0x86B7FF, 0xD5DE7B, 0xFF6E66, 0xE6CDB0, 0x7FA38C, 0xA0A1B0]
+    static let pigments: [UInt32] = [0x49AEFF, 0xFFAE00, 0x3CC45A, 0xFF8080, 0x2FD9C0, 0xF97EA8, 0xD5DE7B, 0xE6CDB0, 0x7FA38C, 0xA8A8A8]
 
     static let script = """
-    const base = '#0B0B0F', mist = '#D3D4DE', lichen = '#A0A1B0', line = '#3A3A48', raised = '#22222B', surface = '#16161D', edge = '#5B5C6B', deep = '#0E4452'
+    const base = '#101010', mist = '#FAFAFA', lichen = '#A8A8A8', line = '#454545', raised = '#292929', surface = '#1A1A1A', edge = '#6B6B6B', deep = '#005BE7'
     const pigments = [\(pigments.map { "'#" + String(format: "%06X", $0) + "'" }.joined(separator: ", "))]
     const colors = {}
     pigments.forEach((color, i) => {

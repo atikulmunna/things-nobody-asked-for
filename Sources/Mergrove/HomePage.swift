@@ -151,7 +151,7 @@ struct PinTile: View {
                     TimelineView(.periodic(from: .now, by: phase == .running ? 1 : 30)) { time in
                         let line = status(time.date)
                         Text(line).monospacedDigit().lineLimit(1).contentTransition(.numericText()).animation(.smooth, value: line)
-                            .foregroundStyle(phase == .failed ? Palette.red : phase == .running ? Palette.aqua : Palette.lichen)
+                            .foregroundStyle(phase == .failed ? Palette.red : phase == .running ? Palette.blue : Palette.lichen)
                     }
                 }
                 Spacer(minLength: 0)

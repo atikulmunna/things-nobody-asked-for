@@ -70,7 +70,7 @@ struct Ring: View {
     private var track: Color { Palette.track }
     private func color(_ phase: Phase) -> Color {
         switch phase {
-        case .running, .waiting: Palette.aqua
+        case .running, .waiting: Palette.blue
         case .passed: Palette.green
         case .failed: Palette.red
         case .skipped, .cancelled, .blocked: Palette.lichen.opacity(0.5)

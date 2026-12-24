@@ -76,7 +76,7 @@ struct RunPage: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(job.steps.filter { $0.phase != .skipped }) { step in
                         HStack(spacing: 9) {
-                            Circle().fill(step.phase == .failed ? Palette.red : step.phase.isActive ? (step.phase == .running ? Palette.aqua : Palette.track) : Palette.lichen.opacity(0.6))
+                            Circle().fill(step.phase == .failed ? Palette.red : step.phase.isActive ? (step.phase == .running ? Palette.blue : Palette.track) : Palette.lichen.opacity(0.6))
                                 .frame(width: 5, height: 5).accessibilityLabel(step.phase.spoken)
                             Text(step.name).foregroundStyle(step.phase == .failed ? Palette.red : step.phase == .running ? Palette.mist : Palette.lichen).lineLimit(1)
                             Spacer(minLength: 8)

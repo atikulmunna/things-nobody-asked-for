@@ -9,7 +9,7 @@ struct MergroveApp: App {
             MainView().environment(store).task(id: store.session) { await store.start() }
                 .frame(minWidth: 860, minHeight: 520)
                 .preferredColorScheme(.dark)
-                .tint(Palette.aqua)
+                .tint(Palette.blue)
         }
         .defaultSize(width: 1180, height: 720)
         .commands {

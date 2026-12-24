@@ -1,39 +1,39 @@
 import SwiftUI
 
-/// The greys and accents of Umbra, a dark theme for code editors. Color says how something is doing; everything else is grey.
+/// The colors of Vercel, one of the themes that come with the Ghostty terminal. Color says how something is doing; everything else is a plain grey.
 enum Palette {
     /// A step above true black, which is hard on the eyes behind text.
-    static let base = Color(hex: 0x0B0B0F)
+    static let base = Color(hex: 0x101010)
     /// Code, and what the pointer is on.
-    static let surface = Color(hex: 0x16161D)
+    static let surface = Color(hex: 0x1A1A1A)
     /// Buttons, and what is selected.
-    static let raised = Color(hex: 0x22222B)
-    static let line = Color(hex: 0x2B2B36)
+    static let raised = Color(hex: 0x292929)
+    static let line = Color(hex: 0x2E2E2E)
     /// The empty part of a ring.
-    static let track = Color(hex: 0x3A3A48)
-    static let mist = Color(hex: 0xD3D4DE)
-    static let lichen = Color(hex: 0xA0A1B0)
+    static let track = Color(hex: 0x454545)
+    static let mist = Color(hex: 0xFAFAFA)
+    static let lichen = Color(hex: 0xA8A8A8)
     /// Under way, unread, or a link.
-    static let aqua = Color(hex: 0x5AD7F2)
+    static let blue = Color(hex: 0x49AEFF)
     /// Open, passed, approved, added.
-    static let green = Color(hex: 0x4FCB8D)
+    static let green = Color(hex: 0x3CC45A)
     static let merged = Color(hex: 0x7FA38C)
     /// Waiting for you.
-    static let amber = Color(hex: 0xF2C063)
-    /// Failed, turned down, removed.
-    static let red = Color(hex: 0xFF6E66)
+    static let amber = Color(hex: 0xFFAE00)
+    /// Failed, turned down, removed. The theme's own red is too dark for small text and its light one is pink, so this is between them.
+    static let red = Color(hex: 0xFF6166)
     /// The main button of a page, and selected text.
-    static let deep = Color(hex: 0x0E4452)
-    static let onDeep = Color(hex: 0xD5F5FC)
+    static let deep = Color(hex: 0x005BE7)
+    static let onDeep = Color(hex: 0xFAFAFA)
     /// Behind the lines of a diff.
-    static let added = Color(hex: 0x0D2B1C)
-    static let removed = Color(hex: 0x3A171D)
+    static let added = Color(hex: 0x0F2A17)
+    static let removed = Color(hex: 0x38161A)
 }
 
 extension Color {
-    /// In the wide gamut Mac screens have, where greens are noticeably richer.
+    /// In the standard range, so a color looks the same here as in Ghostty, on GitHub and in diagrams.
     init(hex: UInt32) {
-        self.init(.displayP3, red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+        self.init(.sRGB, red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
 }
 

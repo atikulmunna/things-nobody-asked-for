@@ -166,7 +166,7 @@ struct BranchList: View {
 
     private func row(_ branch: Branch, _ main: String?) -> some View {
         Row(selected: marked == branch.name, height: 31) { choose(branch.name, branch.name == main) } content: {
-            Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.aqua).opacity(branch.name == current ? 1 : 0).frame(width: 12)
+            Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.blue).opacity(branch.name == current ? 1 : 0).frame(width: 12)
             Text(branch.name).foregroundStyle(Palette.mist).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
             Text(branch.name == main ? "Default" : branch.updated.map { Format.ago($0) } ?? "").font(.small).foregroundStyle(Palette.lichen).lineLimit(1).fixedSize()

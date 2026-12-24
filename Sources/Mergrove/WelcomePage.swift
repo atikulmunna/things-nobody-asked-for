@@ -43,7 +43,7 @@ struct WelcomePage: View {
     private func waiting(_ code: GitHubSignIn.Code) -> some View {
         VStack(spacing: 0) {
             Text("Enter this code on GitHub").font(.pageTitle).foregroundStyle(Palette.mist)
-            Text(code.userCode).font(.system(size: 34, weight: .medium, design: .monospaced)).tracking(3).foregroundStyle(Palette.aqua).textSelection(.enabled)
+            Text(code.userCode).font(.system(size: 34, weight: .medium, design: .monospaced)).tracking(3).foregroundStyle(Palette.blue).textSelection(.enabled)
                 .padding(.vertical, 18).accessibilityLabel(code.userCode.map(String.init).joined(separator: " "))
             Button("Copy code and open GitHub") {
                 NSPasteboard.general.clearContents()

@@ -56,7 +56,7 @@ struct ThreadDetails: View {
         }
         let failed = thread.checks.count { $0.phase == .failed }, active = thread.checks.count { $0.phase.isActive }
         if failed > 0 { line("xmark", "\(failed) of \(count(thread.checks.count, "check")) failed", Palette.red) }
-        else if active > 0 { line("circle.dotted", "\(active) of \(count(thread.checks.count, "check")) running", Palette.aqua) }
+        else if active > 0 { line("circle.dotted", "\(active) of \(count(thread.checks.count, "check")) running", Palette.blue) }
         else if !thread.checks.isEmpty { line("checkmark", "\(count(thread.checks.count, "check")) passed", Palette.green) }
         if thread.conflicts { line("xmark", "Conflicts with \(thread.base)", Palette.red) }
         else if thread.mergeStatus == "UNKNOWN" { line("circle.dotted", "Checking for conflicts", Palette.lichen) }
@@ -158,7 +158,7 @@ struct EventView: View {
                     VStack(spacing: 0) {
                         ForEach(event.commits.suffix(8)) { CommitLine(commit: $0, repo: repo) }
                         if event.commits.count > 8 {
-                            Button("Show all \(event.commits.count) commits", action: showAll).buttonStyle(.plain).foregroundStyle(Palette.aqua).padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading)
+                            Button("Show all \(event.commits.count) commits", action: showAll).buttonStyle(.plain).foregroundStyle(Palette.blue).padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 }
@@ -198,7 +198,7 @@ struct CommitLine: View {
     var body: some View {
         Button { store.open(.commit(repo, commit.id)) } label: {
             HStack(spacing: 8) {
-                Text(commit.headline).foregroundStyle(hovering ? Palette.aqua : Palette.mist).lineLimit(1)
+                Text(commit.headline).foregroundStyle(hovering ? Palette.blue : Palette.mist).lineLimit(1)
                 Spacer(minLength: 8)
                 if let checks = commit.checks { Ring(checks, size: 12) }
                 Text(commit.short).font(.system(size: 11, design: .monospaced)).foregroundStyle(Palette.lichen)
@@ -272,7 +272,7 @@ struct CommitMessage: View {
         VStack(alignment: .leading, spacing: 9) {
             Text(long && !whole ? Self.start(of: text) : text).font(.body13).lineSpacing(3).foregroundStyle(Palette.mist.opacity(0.85)).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-            if long { Button(whole ? "Show less" : "Show the whole message") { whole.toggle() }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.aqua) }
+            if long { Button(whole ? "Show less" : "Show the whole message") { whole.toggle() }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.blue) }
         }
     }
 

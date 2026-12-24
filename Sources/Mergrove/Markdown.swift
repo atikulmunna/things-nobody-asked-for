@@ -142,7 +142,7 @@ enum Markdown {
         for run in text.runs {
             guard let link = run.link else { continue }
             text[run.range].link = target(link, repo, folder, ref)
-            if text[run.range].link != nil { text[run.range].foregroundColor = Palette.aqua }
+            if text[run.range].link != nil { text[run.range].foregroundColor = Palette.blue }
         }
         return text
     }
@@ -406,9 +406,9 @@ struct RemoteImage: View {
             } else if let image {
                 picture(image)
             } else if failed {
-                Link(link == nil ? "Picture: \(alt)" : alt, destination: link ?? url).foregroundStyle(Palette.aqua)
+                Link(link == nil ? "Picture: \(alt)" : alt, destination: link ?? url).foregroundStyle(Palette.blue)
             } else if !trusted, !allowed {
-                Button("Show picture from \(url.host() ?? "another site")") { allowed = true }.buttonStyle(.plain).foregroundStyle(Palette.aqua)
+                Button("Show picture from \(url.host() ?? "another site")") { allowed = true }.buttonStyle(.plain).foregroundStyle(Palette.blue)
             } else {
                 RoundedRectangle(cornerRadius: 8).fill(Palette.surface)
                     .frame(width: size.width > 0 ? min(size.width, limit.width) : inCell ? 64 : 240, height: size.height > 0 ? min(size.height, limit.height) : inCell ? min(max(size.width, 64), limit.width) : 90)

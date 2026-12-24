@@ -101,7 +101,7 @@ import Testing
         }
         // Lines that didn't change step back a little, but not out of sight.
         for kind in Paint.Kind.allCases { check("\(kind) on an unchanged line", Palette.base.mix(with: kind.color, by: 0.8, in: .device), on: Palette.base, "a page") }
-        let words = [("text", Palette.mist), ("quiet text", Palette.lichen), ("aqua", Palette.aqua), ("green", Palette.green), ("merged", Palette.merged), ("amber", Palette.amber), ("red", Palette.red)]
+        let words = [("text", Palette.mist), ("quiet text", Palette.lichen), ("blue", Palette.blue), ("green", Palette.green), ("merged", Palette.merged), ("amber", Palette.amber), ("red", Palette.red)]
         for (place, back) in code + [("a selected row", Palette.raised)] { for (name, ink) in words { check(name, ink, on: back, place) } }
         check("its name", Palette.onDeep, on: Palette.deep, "the main button")
         for color in Diagrams.pigments { check("writing", Palette.base, on: Color(hex: color), "a chart's \(String(color, radix: 16))") }

@@ -28,7 +28,7 @@ struct InboxPage: View {
                                             InboxGlyph(item: item)
                                             InboxLines(item: item, detail: Format.ago(item.date), dimmed: store.seen[item.id] != nil && store.selected != item.id)
                                             Spacer(minLength: 6)
-                                            if store.seen[item.id] == nil { Circle().fill(Palette.aqua).frame(width: 7, height: 7).accessibilityLabel("Unread") }
+                                            if store.seen[item.id] == nil { Circle().fill(Palette.blue).frame(width: 7, height: 7).accessibilityLabel("Unread") }
                                         }
                                         .contextMenu {
                                             Button("Mark as Read") { store.markRead([item]) }.disabled(store.seen[item.id] != nil)
