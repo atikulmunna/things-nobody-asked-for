@@ -9,6 +9,7 @@ struct RepoPage: View {
     /// The branch or commit the readme and the files come from.
     @State var ref = "HEAD"
     @State private var open = true
+    @State private var showsCode = false
 
     private var repo: Repo { store.repos[id] ?? Repo(id: id) }
     /// Whose it is and what it was forked from, where that isn't obvious.
@@ -44,7 +45,8 @@ struct RepoPage: View {
                 HStack {
                     Tabs(items: [(.readme, "Readme", .readme), (.pulls, count("Pull requests", repo.pullRequests), .pulls), (.issues, count("Issues", repo.issues), .issues),
                                  (.runs, "Runs", .runs), (.code, "Code", .code)], selection: $tab)
-                    Spacer()
+                    Spacer(minLength: 0).layoutPriority(-2)
+                    if showsCode { ZoomButtons().ifItFits() }
                     if tab == .pulls || tab == .issues { Tabs(items: [(true, "Open"), (false, "Closed")], selection: $open) }
                     if tab == .readme || tab == .code { BranchButton(repo: id, ref: $ref) }
                 }
@@ -55,6 +57,7 @@ struct RepoPage: View {
             Line()
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .onPreferenceChange(ShowsCode.self) { showsCode = $0 }
         .onAppear { store.loadCounts() }
         .onChange(of: Route.repo(id, tab, ref: ref)) { store.moved(to: $1) }
     }
@@ -133,16 +136,22 @@ struct FilePage: View {
 private struct FileView: View {
     @Environment(Store.self) private var store
     let repo: String, path: String, ref: String
+    @State private var showsCode = false
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(path.repoName).font(.pageTitle).foregroundStyle(Palette.mist)
-                Button("\(repo.repoName)\(ref == "HEAD" ? "" : " at \(ref.prefix(12))")") { store.open(.repo(repo, .code, ref: ref)) }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.lichen)
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(path.repoName).font(.pageTitle).foregroundStyle(Palette.mist)
+                    Button("\(repo.repoName)\(ref == "HEAD" ? "" : " at \(ref.prefix(12))")") { store.open(.repo(repo, .code, ref: ref)) }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.lichen)
+                }
+                Spacer(minLength: 12)
+                if showsCode { ZoomButtons() }
             }
             .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 14)
             Line()
             CodeBrowser(repo: repo, ref: ref, folder: path.split(separator: "/").dropLast().joined(separator: "/"), file: path)
         }
+        .onPreferenceChange(ShowsCode.self) { showsCode = $0 }
     }
 }
 
@@ -196,7 +205,7 @@ struct CodeBrowser: View {
         } else if code.lines.isEmpty {
             Empty(text: "This file can't be shown as text")
         } else {
-            TextPane(lines: code.lines, paint: code.paint)
+            TextPane(lines: code.lines, paint: code.paint).preference(key: ShowsCode.self, value: true)
         }
     }
 }

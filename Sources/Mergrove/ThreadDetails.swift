@@ -250,6 +250,8 @@ struct CommitPage: View {
                         Button("\(repo.repoName)") { store.open(.repo(repo)) }.buttonStyle(.plain).help("Show \(repo)")
                         Text(String(commit.sha.prefix(7))).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
                         if let stats = commit.stats { DiffCount(added: stats.additions, removed: stats.deletions); Text("in \(count(files.count, "file"))") }
+                        Spacer(minLength: 0).layoutPriority(-2)
+                        ZoomButtons().ifItFits()
                     }
                     .font(.small).foregroundStyle(Palette.lichen)
                 }

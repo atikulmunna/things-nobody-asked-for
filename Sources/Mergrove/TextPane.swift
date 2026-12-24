@@ -6,6 +6,8 @@ struct TextPane: NSViewRepresentable {
     var paint: [Paint] = []
     /// Starts at the first error instead of the top.
     var findError = false
+    @Environment(\.codeSize) private var size
+    private var font: NSFont { .monospacedSystemFont(ofSize: size, weight: .regular) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -22,12 +24,14 @@ struct TextPane: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard context.coordinator.shown != lines, let view = scroll.documentView as? NSTextView else { return }
-        context.coordinator.shown = lines
+        guard let view = scroll.documentView as? NSTextView else { return }
+        let known = context.coordinator, resized = known.size != size
+        known.size = size
+        guard known.shown != lines else { if resized { resize(view) }; return }
+        known.shown = lines
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 3
-        let mono = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
-        let whole = NSMutableAttributedString(), plain: [NSAttributedString.Key: Any] = [.font: mono, .paragraphStyle: paragraph, .foregroundColor: NSColor(Palette.mist.opacity(0.82))]
+        let whole = NSMutableAttributedString(), plain: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor(Palette.mist.opacity(0.82))]
         var firstError: Int?
         for line in lines {
             var style = plain
@@ -54,6 +58,21 @@ struct TextPane: NSViewRepresentable {
         }
     }
 
+    /// The text stays, only its size changes, and the line at the top stays there.
+    private func resize(_ view: NSTextView) {
+        guard let text = view.textStorage else { return }
+        // In the empty space above the first line, AppKit answers with the last one.
+        let inset = view.textContainerInset, top = view.visibleRect.minY
+        let first = view.characterIndexForInsertion(at: NSPoint(x: inset.width, y: max(top, inset.height) + 1))
+        text.addAttribute(.font, value: font, range: NSRange(location: 0, length: text.length))
+        guard top > 0, let window = view.window, let clip = view.enclosingScrollView?.contentView else { return }
+        // Far away the heights are only estimates. Once the line is in sight it is known where it is.
+        view.scrollRangeToVisible(NSRange(location: first, length: 0))
+        let line = view.convert(window.convertFromScreen(view.firstRect(forCharacterRange: NSRange(location: first, length: 0), actualRange: nil)), from: nil)
+        clip.scroll(to: NSPoint(x: 0, y: min(line.minY, max(0, view.frame.height - clip.bounds.height))))
+        view.enclosingScrollView?.reflectScrolledClipView(clip)
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator() }
-    final class Coordinator { var shown: [LogText.Line]? }
+    final class Coordinator { var shown: [LogText.Line]?, size: Double? }
 }

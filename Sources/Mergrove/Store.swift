@@ -50,6 +50,8 @@ final class Store {
     private(set) var listsLoaded = false
     private var refreshInbox = false
     var notice: Notice?
+    /// How big code is, on this Mac.
+    private(set) var codeSize = CodeSize.normal
     /// Comments being written, by "owner/name#12".
     var drafts: [String: String] = [:]
     /// Goes up after every change and refresh, so what is on screen asks GitHub again.
@@ -102,6 +104,7 @@ final class Store {
         testPins = env["MERGROVE_PINS"]?.split(separator: ",").map(String.init)
         page = env["MERGROVE_PAGE"].flatMap { name in Page.allCases.first { "\($0)" == name } } ?? .home
         if let link = env["MERGROVE_OPEN"].flatMap(URL.init), let route = Route(link: link) { path = [route] }
+        if !demo, let size = CodeSize.all.first(where: { $0 == defaults.double(forKey: "codeSize") }) { codeSize = size }
         guard demo else { return }
         for repo in DemoFeed.repos(.now) {
             repos[repo.id] = repo
@@ -208,6 +211,12 @@ final class Store {
         guard !items.isEmpty else { return }
         let now = items.firstIndex { $0.id == selected }
         read(items[min(max((now ?? (step > 0 ? -1 : items.count)) + step, 0), items.count - 1)])
+    }
+
+    /// One size up (1) or down (-1), or back to normal (0).
+    func zoom(_ step: Int) {
+        codeSize = step == 0 ? CodeSize.normal : CodeSize.next(codeSize, step)
+        if !demo { defaults.set(codeSize, forKey: "codeSize") }
     }
 
     // MARK: Changes

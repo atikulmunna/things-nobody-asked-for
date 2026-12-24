@@ -25,6 +25,10 @@ struct MergroveApp: App {
                     .keyboardShortcut("e").disabled(store.pinned.isEmpty)
                 Button("Refresh") { store.refresh() }.keyboardShortcut("r")
                 Divider()
+                Button("Bigger Code") { store.zoom(1) }.keyboardShortcut("+").disabled(store.codeSize == CodeSize.all.last)
+                Button("Smaller Code") { store.zoom(-1) }.keyboardShortcut("-").disabled(store.codeSize == CodeSize.all.first)
+                Button("Normal Code Size") { store.zoom(0) }.keyboardShortcut("0").disabled(store.codeSize == CodeSize.normal)
+                Divider()
             }
             TextEditingCommands()
         }
@@ -98,6 +102,9 @@ struct MainView: View {
             .toolbarBackgroundVisibility(fullScreen ? .visible : .hidden, for: .windowToolbar)
         }
         .containerBackground(Palette.base, for: .window)
+        .environment(\.codeSize, store.codeSize)
+        // Where + needs the Shift key, ⌘= is what people press. A menu item can have only one shortcut.
+        .background { Button("Bigger Code") { store.zoom(1) }.keyboardShortcut("=").hidden().accessibilityHidden(true) }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { _ in fullScreen = true }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in fullScreen = false }
         .confirmationDialog("Sign out of GitHub?", isPresented: $store.asksToSignOut, titleVisibility: .visible) {

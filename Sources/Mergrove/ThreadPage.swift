@@ -49,7 +49,8 @@ struct ThreadPage: View {
               if thread.isPullRequest {
                 Tabs(items: [(.talk, "Conversation", .talk), (.commits, "Commits \(thread.commitCount)", .commits), (.changes, "Changes \(thread.files)", .changes)] + (thread.checks.isEmpty ? [] : [(.checks, "Checks \(thread.checks.count)", .checks)]), selection: $part)
               }
-              Spacer(minLength: 0)
+              Spacer(minLength: 0).layoutPriority(-2)
+              if part == .changes { ZoomButtons().ifItFits() }
               ThreadActions(thread: thread) { jumpToEnd = true }
             }
             .padding(.top, 8)
@@ -229,25 +230,28 @@ struct ChangesView: View {
 }
 
 struct DiffRow: View {
+    @Environment(\.codeSize) private var size
     let line: DiffLine
+    /// The columns grow with the numbers in them.
+    private func wide(_ width: Double) -> Double { width * size / CodeSize.normal }
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             if line.kind == .hunk {
-                Text(line.text.isEmpty ? " " : line.text).foregroundStyle(Palette.lichen.opacity(0.8)).lineLimit(1).padding(.leading, 98).padding(.vertical, 7)
+                Text(line.text.isEmpty ? " " : line.text).foregroundStyle(Palette.lichen.opacity(0.8)).lineLimit(1).padding(.leading, wide(98)).padding(.vertical, 7)
             } else {
                 number(line.old); number(line.new)
-                Text(line.kind == .added ? "+" : line.kind == .removed ? "−" : " ").frame(width: 18)
+                Text(line.kind == .added ? "+" : line.kind == .removed ? "−" : " ").frame(width: wide(18))
                     .foregroundStyle(line.kind == .added ? Palette.green : Palette.red)
                 Text(line.text.isEmpty ? AttributedString(" ") : Syntax.colored(line.text, line.paint, strength: line.kind == .same ? 0.8 : 1)).foregroundStyle(Palette.mist.opacity(line.kind == .same ? 0.7 : 0.95))
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
-        .font(.system(size: 11.5, design: .monospaced)).padding(.vertical, 1.5)
+        .font(.system(size: size, design: .monospaced)).padding(.vertical, 1.5)
         .background { Rectangle().fill(line.kind == .added ? Palette.added : line.kind == .removed ? Palette.removed : .clear) }
     }
     private func number(_ n: Int?) -> some View {
-        Text(n.map(String.init) ?? "").foregroundStyle(Palette.lichen.opacity(0.85)).frame(width: 40, alignment: .trailing)
+        Text(n.map(String.init) ?? "").foregroundStyle(Palette.lichen.opacity(0.85)).frame(width: wide(40), alignment: .trailing)
     }
 }

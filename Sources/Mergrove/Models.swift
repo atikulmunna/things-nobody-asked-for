@@ -45,6 +45,8 @@ struct Job: Identifiable, Equatable, Sendable {
 
     var currentStep: Step? { steps.first { $0.phase == .running } }
     var failedStep: Step? { steps.first { $0.phase == .failed } }
+    /// GitHub shares a log once the job has finished.
+    var hasLog: Bool { !phase.isActive && phase != .skipped }
 
     /// Share of the job's steps behind it.
     var progress: Double {

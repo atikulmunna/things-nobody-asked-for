@@ -176,10 +176,11 @@ struct DiagramView: View {
 struct CodeBlock: View {
     let text: String
     var language: String?
+    @Environment(\.codeSize) private var size
     @State private var colored: AttributedString?
 
     var body: some View {
-        ScrollView(.horizontal) { Text(colored ?? AttributedString(text)).font(.mono).lineSpacing(3).padding(14) }
+        ScrollView(.horizontal) { Text(colored ?? AttributedString(text)).font(.system(size: 12 * size / CodeSize.normal, design: .monospaced)).lineSpacing(3).padding(14) }
             .scrollIndicators(.never).background(Palette.surface, in: .rect(cornerRadius: 10))
             .task(id: text) {
                 guard let language = Language.of(fence: language) else { return }

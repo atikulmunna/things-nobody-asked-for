@@ -12,7 +12,7 @@ struct RunPage: View {
         Loaded("run/\(repo)/\(id)", every: { $0.phase.isActive ? 5 : nil }) { try await store.run(repo, id) } content: { run in
             let job = run.jobs.first { $0.id == picked } ?? run.jobs.first { $0.phase == .failed } ?? run.jobs.first { $0.phase == .running } ?? run.jobs.first
             VStack(alignment: .leading, spacing: 0) {
-                header(run).padding(.horizontal, 30).padding(.top, 16).padding(.bottom, 16)
+                header(run, job).padding(.horizontal, 30).padding(.top, 16).padding(.bottom, 16)
                 Line()
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
@@ -31,7 +31,7 @@ struct RunPage: View {
         }
     }
 
-    private func header(_ run: Run) -> some View {
+    private func header(_ run: Run, _ job: Job?) -> some View {
         HStack(spacing: 16) {
             Ring(run.arcs, size: 44)
             VStack(alignment: .leading, spacing: 5) {
@@ -45,6 +45,7 @@ struct RunPage: View {
                 if let problem { Text(problem).font(.small).foregroundStyle(Palette.red) }
             }
             Spacer(minLength: 12)
+            if let job, job.hasLog { ZoomButtons() }
             if run.phase == .failed, store.repos[repo]?.canWrite == true {
                 Button("Run failed jobs again") {
                     restarting = true; problem = nil
