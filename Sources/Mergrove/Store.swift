@@ -325,6 +325,7 @@ final class Store {
         repos = [:]; order = []; sharedOrder = []; pinned = []; inbox = []; waiting = Listing(); mine = Listing(); homeSize = HomeSize(); homeLoaded = HomeSize(); seen = [:]; kept = [:]; drafts = [:]
         path = []; page = .home; search = ""; selected = nil; notice = nil; editingPins = false; chosenPin = nil; downloads.stopAll()
         listsLoaded = false; account.name = nil; watcher.forget(); alerts.clear()
+        if !demo { defaults.removeObject(forKey: "hours"); defaults.removeObject(forKey: "hoursCounted") }
     }
 
     // MARK: Pins
@@ -382,6 +383,15 @@ final class Store {
         let part = try await github().contribution(id, after: known)
         partsAsked[id] = (.now, edits)
         return part
+    }
+    /// When you code. GitHub takes a while to list a year of commits, so the 24 numbers are kept on this Mac and counted again a day later.
+    func hours() async throws -> [Int] {
+        if let known = defaults.array(forKey: "hours") as? [Int], known.count == 24, let counted = defaults.object(forKey: "hoursCounted") as? Date, abs(counted.timeIntervalSinceNow) < 86_400 { return known }
+        let client = try github(), hours = try await client.hours()
+        // Not if somebody else signed in meanwhile.
+        guard self.client === client else { throw CancellationError() }
+        defaults.set(hours, forKey: "hours"); defaults.set(Date.now, forKey: "hoursCounted")
+        return hours
     }
     /// How many rows a list had when it was last on screen.
     func known(_ key: String) -> Int { (kept[key] as? any Counted)?.count ?? 0 }

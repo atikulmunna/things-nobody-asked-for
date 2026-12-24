@@ -9,6 +9,7 @@ enum DemoPages {
         let parts = key.split(separator: "/", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
         if key == "year" { return DemoFeed.year(now) }
         if key == "activity" { return DemoFeed.deeds(now) }
+        if key == "hours" { return DemoFeed.hours }
         guard parts.count > 2 else { return nil }
         let repo = "\(parts[1])/\(parts[2])", rest = parts.count > 3 ? parts[3] : ""
         // Files and folders are the same on every branch.

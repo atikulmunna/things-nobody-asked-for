@@ -30,8 +30,9 @@ written in Swift and SwiftUI, dark and quiet, with color only where it tells you
 ## What it does
 
 - **Home**: your pinned repositories, what waits for your review, your open pull requests and unread notifications.
-  Below them are the last things you did and your year: the contribution graph, your busiest days of the week and the
-  repositories with most of your commits. Point at a day to see its number.
+  Below them are the last things you did and your year: the contribution graph, your busiest days and hours, your
+  longest streak, your languages and the repositories with most of your commits. Point at a day or an hour to see its
+  number.
 - **Inbox**: notifications grouped by repository, with a reader beside the list.
 - **Repositories** and **Shared**: your own repositories, all of them or only the private or forked ones, and other
   people's that you have access to. The mark in front of a name says whose it is: a dot for yours, a ring for shared
@@ -105,6 +106,7 @@ If an organization's repositories are missing, it may have to approve Mergrove f
   Pictures hosted anywhere else load only when you click them.
 - Your login is sent only to GitHub. Signing in with the button keeps it in your Mac's Keychain; with
   `gh` it's read from the tool and never saved.
+- For the hours you code at, only the 24 numbers are saved on your Mac. Signing out deletes them.
 - GitHub has no narrower permission for private repositories, so signing in asks for access to your
   repositories, workflows and organization membership. Mergrove changes only what you tell it to:
   marking notifications as read, comments, merging, closing, reopening and running failed jobs again.

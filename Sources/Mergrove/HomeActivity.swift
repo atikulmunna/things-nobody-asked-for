@@ -44,15 +44,22 @@ struct YearLayout: Equatable {
     }
 }
 
-/// When you worked in the last twelve months, on which days of the week, and on what.
+/// When you worked in the last twelve months, on which days and at which hours, on what, and in which languages.
 struct YearView: View {
     @Environment(Store.self) private var store
     @State private var pointed: Year.Day?
     @State private var room = 1_100.0
     let year: Year
+    /// Your commits by the hour of the day. They come later than the rest, or not at all.
+    @State var hours: [Int] = []
+    @State private var pointedHour: Int?
     private static let top = 20.0
+    /// One for each of the most used languages. Always the same order, so that neighbors never look alike.
+    private static let pigments = [Palette.teal, Palette.blue, Palette.amber, Palette.pink, Color(hex: 0xFF8F6B)]
+    private func color(of language: String?) -> Color {
+        year.languages.firstIndex { $0.name == language && language != nil }.map { Self.pigments[$0 % Self.pigments.count] } ?? Palette.track
+    }
     private var layout: YearLayout { YearLayout(room: room, weeks: year.weeks.count) }
-    private var bar: Color { Palette.lichen.opacity(0.75) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -73,10 +80,18 @@ struct YearView: View {
                     HStack(alignment: .top, spacing: 48) { VStack(alignment: .leading, spacing: 7) { caption("By weekday"); weekdays(14, layout.bar) }; places }
                 }
             }
+            if hours.contains(where: { $0 > 0 }) || !year.languages.isEmpty {
+                HStack(alignment: .top, spacing: 48) { if hours.contains(where: { $0 > 0 }) { clock(layout.step) }; if !year.languages.isEmpty { languages } }.padding(.top, 10)
+            }
         }
         // As wide as the window allows, even while what is inside is still wider.
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: Double.self) { $0.size.width } action: { room = $0 }
+        .background {
+            Loaded("hours", every: { _ in 3600 }, quiet: true) { try await store.hours() } content: { found in
+                Color.clear.onChange(of: found, initial: true) { withAnimation(.smooth) { hours = found } }
+            }
+        }
         .padding(.horizontal, 12)
     }
 
@@ -86,13 +101,26 @@ struct YearView: View {
             let day = pointed.date.formatted(.dateTime.weekday(.wide).day().month(.wide))
             return "\(pointed.count == 0 ? "Nothing" : pointed.count.formatted()) on \(day)"
         }
-        return "\(year.total.formatted()) contribution\(year.total == 1 ? "" : "s") on \(year.activeDays) day\(year.activeDays == 1 ? "" : "s")"
+        let before = year.before.map { ", \($0 == 0 ? "none" : $0.formatted()) the year before" } ?? ""
+        return "\(year.total.formatted()) contribution\(year.total == 1 ? "" : "s") on \(year.activeDays) day\(year.activeDays == 1 ? "" : "s")\(before)"
     }
     private var facts: some View {
-        HStack(spacing: 26) {
-            fact(year.lastWeeks, "in the last 4 weeks, \(year.weeksBefore.formatted()) in the 4 before")
-            if let best = year.busiest { fact(best.count, "on your busiest day, \(best.date.formatted(.dateTime.day().month(.wide)))") }
+        // Large numbers and long months need more room than a narrow window has.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 26) { lately; records(.wide) }
+            HStack(spacing: 26) { lately; records(.abbreviated) }
+            VStack(alignment: .leading, spacing: 6) { lately; HStack(spacing: 26) { records(.abbreviated) } }
         }
+    }
+    private var lately: some View { fact(year.lastWeeks, "in the last 4 weeks, \(year.weeksBefore.formatted()) in the 4 before") }
+    @ViewBuilder private func records(_ month: Date.FormatStyle.Symbol.Month) -> some View {
+        if let best = year.busiest { fact(best.count, "on your busiest day, \(best.date.formatted(.dateTime.day().month(month)))") }
+        if year.longest.days > 1 { fact(year.longest.days, streak(month)) }
+    }
+    /// Follows the number of days.
+    func streak(_ month: Date.FormatStyle.Symbol.Month = .wide) -> String {
+        guard year.current < year.longest.days, let end = year.longest.end else { return "days in a row, and counting" }
+        return "days in a row until \(end.formatted(.dateTime.day().month(month)))\(year.current > 0 ? ", \(year.current) now" : "")"
     }
     private func fact(_ number: Int, _ text: String) -> some View {
         HStack(spacing: 5) { Text(number.formatted()).font(.strong13).foregroundStyle(Palette.mist); Text(text).font(.small).foregroundStyle(Palette.lichen) }
@@ -132,15 +160,71 @@ struct YearView: View {
     }
     /// One bar for each row of the graph.
     private func weekdays(_ step: Double, _ longest: Double) -> some View {
-        let most = Double(max(year.weekdays.max() ?? 1, 1)), names = Calendar.current.shortWeekdaySymbols
+        let top = year.weekdays.max() ?? 0, most = Double(max(top, 1)), names = Calendar.current.shortWeekdaySymbols
         return VStack(alignment: .leading, spacing: YearLayout.gap) {
             ForEach(0..<7, id: \.self) { day in
                 HStack(spacing: 8) {
                     Text(names[day]).font(.system(size: 11)).foregroundStyle(Palette.lichen).frame(width: 25, alignment: .leading)
-                    RoundedRectangle(cornerRadius: 2).fill(bar).frame(width: longest * Double(year.weekdays[day]) / most, height: 5).frame(width: longest, alignment: .leading)
+                    RoundedRectangle(cornerRadius: 2).fill(year.weekdays[day] == top ? Palette.green : Palette.shades[2]).frame(width: longest * Double(year.weekdays[day]) / most, height: 5).frame(width: longest, alignment: .leading)
                 }
                 .frame(height: step - YearLayout.gap).help("\(year.weekdays[day].formatted()) in the year")
                 .accessibilityElement().accessibilityLabel(names[day]).accessibilityValue(year.weekdays[day].formatted())
+            }
+        }
+    }
+    /// The five hours in a row with the most commits.
+    static func peak(_ hours: [Int]) -> (first: Int, share: Double) {
+        let sums = (0..<24).map { first in (0..<5).reduce(0) { $0 + hours[(first + $1) % 24] } }, best = sums.max() ?? 0
+        return (sums.firstIndex(of: best) ?? 0, Double(best) / Double(max(hours.reduce(0, +), 1)))
+    }
+    private static func time(_ hour: Int) -> String {
+        (Calendar.current.date(bySettingHour: hour % 24, minute: 0, second: 0, of: .now) ?? .now).formatted(.dateTime.hour())
+    }
+    /// A bar for each hour, as wide as the squares above.
+    private func clock(_ step: Double) -> some View {
+        let peak = Self.peak(hours), most = Double(max(hours.max() ?? 1, 1)), high = 44.0, width = 24 * step - YearLayout.gap
+        let busiest = "\(Int((peak.share * 100).rounded()))% from \(Self.time(peak.first)) to \(Self.time(peak.first + 5))"
+        let shown = pointedHour.map { "\(hours[$0].formatted()) commit\(hours[$0] == 1 ? "" : "s") from \(Self.time($0)) to \(Self.time($0 + 1))" } ?? busiest
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) { caption("When you code"); Text(shown).font(.system(size: 11)).monospacedDigit().foregroundStyle(Palette.mist).lineLimit(1) }
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .bottom, spacing: YearLayout.gap) {
+                    ForEach(0..<24, id: \.self) { hour in
+                        RoundedRectangle(cornerRadius: 2).fill(hour == pointedHour ? Palette.mist : (hour - peak.first + 24) % 24 < 5 ? Palette.green : Palette.shades[2])
+                            .frame(width: step - YearLayout.gap, height: max(2, high * Double(hours[hour]) / most))
+                    }
+                }
+                .frame(width: width, height: high, alignment: .bottomLeading).contentShape(.rect)
+                .onContinuousHover { phase in
+                    if case .active(let at) = phase { pointedHour = min(max(Int(at.x / step), 0), 23) } else { pointedHour = nil }
+                }
+                HStack(spacing: 0) { ForEach([0, 6, 12, 18], id: \.self) { hour in caption(Self.time(hour)).frame(width: 6 * step, alignment: .leading) } }
+            }
+        }
+        .frame(width: width, alignment: .leading)
+        .accessibilityElement().accessibilityLabel("When you code").accessibilityValue(busiest)
+    }
+    /// One bar for all commits, and what its colors stand for.
+    private var languages: some View {
+        // Two even rows from four on, so that none is left alone.
+        let count = year.languages.count, columns = count == 4 ? 2 : min(count, 3)
+        return VStack(alignment: .leading, spacing: 11) {
+            caption("Languages")
+            GeometryReader { room in
+                let free = room.size.width - 2 * Double(year.languages.count - 1)
+                HStack(spacing: 2) { ForEach(year.languages, id: \.name) { Rectangle().fill(color(of: $0.name)).frame(width: max(2, free * $0.share)) } }.clipShape(.capsule)
+            }
+            .frame(height: 8)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12, alignment: .leading), count: columns), alignment: .leading, spacing: 8) {
+                ForEach(year.languages, id: \.name) { language in
+                    HStack(spacing: 6) {
+                        Circle().fill(color(of: language.name)).frame(width: 7, height: 7)
+                        Text(language.name ?? "Other").foregroundStyle(Palette.mist)
+                        Text(language.share < 0.01 ? "under 1%" : "\(Int((language.share * 100).rounded()))%").foregroundStyle(Palette.lichen).monospacedDigit().fixedSize()
+                    }
+                    .font(.small).lineLimit(1).accessibilityElement(children: .combine)
+                    .help("\(language.commits.formatted()) commit\(language.commits == 1 ? "" : "s") in \(language.name.map { "repositories that are mostly \($0)" } ?? "other repositories")")
+                }
             }
         }
     }
@@ -148,7 +232,7 @@ struct YearView: View {
         if !year.places.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 caption("Most commits").padding(.bottom, 4)
-                ForEach(year.places, id: \.repo) { PlaceRow(place: $0, share: Double($0.commits) / Double(max(year.places[0].commits, 1)), bar: bar) }
+                ForEach(year.places, id: \.repo) { PlaceRow(place: $0, share: Double($0.commits) / Double(max(year.places[0].commits, 1)), bar: color(of: $0.language)) }
             }
         }
     }

@@ -234,9 +234,12 @@ enum DemoFeed {
             if weekday == 0 || weeks.isEmpty { weeks.append([]) }
             weeks[weeks.count - 1].append(Year.Day(date: date, weekday: weekday, count: count, level: count == 0 ? 0 : count < 5 ? 1 : count < 9 ? 2 : count < 14 ? 3 : 4))
         }
-        return Year(weeks: weeks, places: [("northwind/storefront", 312, false), ("northwind/ledger", 247, true), ("robin-halvard/tidepool", 188, false), ("northwind/atlas-api", 141, false), ("robin-halvard/harbor-cam", 64, false)]
-            .map { Year.Place(repo: $0.0, isPrivate: $0.2, commits: $0.1) })
+        return Year(weeks: weeks, places: [("northwind/storefront", 312, false), ("northwind/ledger", 247, true), ("robin-halvard/tidepool", 188, false), ("northwind/atlas-api", 141, false), ("robin-halvard/harbor-cam", 64, false),
+                                          ("robin-halvard/gpx-tidy", 58, false), ("robin-halvard/kite-forecast", 41, false), ("robin-halvard/birdsong", 37, false), ("robin-halvard/field-notes", 22, false), ("robin-halvard/knots", 19, false)]
+            .map { place in Year.Place(repo: place.0, isPrivate: place.2, commits: place.1, language: repos(now).first { $0.id == place.0 }?.language) }, before: 1_204)
     }
+    /// Mornings at work, evenings at home.
+    static let hours = [9, 3, 1, 0, 0, 2, 11, 28, 64, 97, 121, 104, 38, 59, 92, 88, 71, 49, 22, 31, 57, 74, 52, 24]
     static func inbox(_ now: Date) -> [InboxItem] {
         func item(_ repo: String, _ number: Int, _ reason: String, ago: Double) -> InboxItem {
             let found = thread(repo, number)
