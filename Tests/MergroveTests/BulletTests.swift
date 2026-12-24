@@ -11,7 +11,7 @@ struct BulletTests {
     }
     @Test @MainActor func bulletsSayWhoseItIs() {
         let store = Store(environment: ["MERGROVE_DEMO": "1"])
-        #expect(store.kind("sample-user/tidepool") == .yours)
+        #expect(store.kind("robin-halvard/tidepool") == .yours)
         #expect(store.kind("northwind/tidepool") == .copy)
         #expect(store.kind("northwind/ledger") == .theirs)
         // Something from the inbox that is in neither list.

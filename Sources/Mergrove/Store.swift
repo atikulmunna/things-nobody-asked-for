@@ -87,9 +87,9 @@ final class Store {
         guard demo else { return }
         for repo in DemoFeed.repos(.now) {
             repos[repo.id] = repo
-            if repo.owner == "sample-user" { order.append(repo.id) } else { sharedOrder.append(repo.id) }
+            if repo.owner == DemoFeed.you { order.append(repo.id) } else { sharedOrder.append(repo.id) }
         }
-        pinned = DemoFeed.repos(.now).prefix(6).map(\.id)
+        pinned = DemoFeed.pins
         inbox = DemoFeed.inbox(.now)
         mine.add(DemoFeed.mine(.now), total: nil)
         waiting.add(DemoFeed.waiting(.now), total: nil)
@@ -340,10 +340,16 @@ final class Store {
         guard let client else { throw demo ? GitHubError.sample : GitHubError.offline }
         return client
     }
+    /// What the sample has for one of the keys that answers are kept under.
+    func samplePage(_ key: String) -> (any Sendable)? {
+        let parts = key.split(separator: "/")
+        return DemoPages.page(key, live: parts.count > 2 ? repos["\(parts[1])/\(parts[2])"]?.run : nil)
+    }
     /// How many rows a list had when it was last on screen.
     func known(_ key: String) -> Int { (kept[key] as? any Counted)?.count ?? 0 }
     /// Kept, so that the list opens at once the next time.
     func branches(_ repo: String) async throws -> Branches {
+        if demo { return DemoPages.branches(repo) }
         let found = try await github().branches(repo)
         kept["branches/\(repo)"] = found
         return found

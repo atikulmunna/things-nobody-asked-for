@@ -67,9 +67,10 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct HomeTests {
 
     @Test func aMergedOneLeavesTheList() {
         var list = Listing<ThreadSummary>()
-        list.add(DemoFeed.mine(.now), total: 9)
+        let mine = DemoFeed.mine(.now)
+        list.add(mine, total: 90)
         list.remove("northwind/ledger#97"); list.remove("northwind/ledger#1")
-        #expect(list.items.map(\.number) == [431, 18] && list.total == 8)
+        #expect(list.items == mine.filter { $0.number != 97 } && list.count == mine.count - 1 && list.total == 89)
     }
 
     @Test func theSampleIsInOrder() {

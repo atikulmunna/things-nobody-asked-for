@@ -64,7 +64,7 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ClickTests {
         // The cross of the first pin, then the empty place at the end.
         try await click(259, 78, in: window)
         #expect(store.pinned == Array(before.dropFirst()) && store.chosenPin == before[1] && store.editingPins)
-        try await click(400, 136, in: window)
+        try await click(940, 136, in: window)
         #expect(store.page == .repos && !store.editingPins)
     }
     @Test func draggingWhileEditing() async throws {
@@ -107,13 +107,14 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ClickTests {
     }
     @Test func clickingAnInboxItemStaysInTheApp() async throws {
         store.show(.inbox)
+        let all = store.inbox.count
         let window = try await window(InboxPage()); defer { window.close() }
         try await click(170, 170, in: window)
         try await pause(1.2)
         #expect(store.seen.count == 1 && store.path.isEmpty && store.selected == store.seen.first?.key)
         // Read items stay while you're here and are gone when you come back.
-        #expect(store.inbox.count == 6 && store.unread.count == 5)
-        store.show(.home); #expect(store.inbox.count == 5)
+        #expect(store.inbox.count == all && store.unread.count == all - 1)
+        store.show(.home); #expect(store.inbox.count == all - 1)
     }
     @Test func theRestOfTheUnreadIsInTheInbox() async throws {
         let more = InboxItem(id: "7", isPullRequest: false, title: "One more", repo: "northwind/ledger", reason: "New reply", date: .now, target: .repo("northwind/ledger"))

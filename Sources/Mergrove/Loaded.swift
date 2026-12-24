@@ -51,6 +51,7 @@ struct Loaded<Value: Sendable, Content: View>: View {
         store.answered(.page(me))
         if let known = store.kept[key] as? Value { value = known; shown = key }
         guard store.ready, !covered else { return }
+        if store.demo { return await showSample() }
         let question = "\(key) \(store.edits) \(amount)"
         if answered == question, shown == key, let value, every?(value) == nil { return }
         var failures = 0
@@ -79,6 +80,15 @@ struct Loaded<Value: Sendable, Content: View>: View {
             }
             do { try await Task.sleep(for: .seconds(wait * store.pace)) } catch { return }
         }
+    }
+    /// Sample data is all there is, so nothing is asked. Only workflows move on.
+    private func showSample() async {
+        repeat {
+            guard let known = (store.kept[key] ?? store.samplePage(key)) as? Value else { value = nil; problem = GitHubError.sample.message; canRetry = false; return }
+            value = known; shown = key
+            if every?(known) == nil { return }
+            try? await Task.sleep(for: .seconds(1))
+        } while !Task.isCancelled
     }
 }
 

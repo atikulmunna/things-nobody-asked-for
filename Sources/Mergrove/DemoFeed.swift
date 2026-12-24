@@ -6,6 +6,8 @@ struct DemoRun {
     let id: Int, workflow: String, plan: [Plan]
     var start: Date
     var failing: String?
+    var title: String?, branch = "main"
+    var artifacts: [Artifact] = []
 
     func finish(of name: String) -> Double {
         guard let job = plan.first(where: { $0.name == name }) else { return 0 }
@@ -30,80 +32,192 @@ struct DemoRun {
             let phases = steps.map(\.phase)
             let phase: Phase = phases.contains(.failed) ? .failed : phases.allSatisfy { $0 == .skipped } ? .skipped
                 : phases.allSatisfy { $0 == .passed } ? .passed : phases.allSatisfy { $0 == .waiting } ? .waiting : .running
-            jobs.append(Job(id: j, name: item.name, phase: phase, steps: steps,
+            jobs.append(Job(id: id * 100 + j, name: item.name, phase: phase, steps: steps,
                             started: steps.first?.started, finished: steps.compactMap(\.finished).last))
         }
         let length = plan.map { finish(of: $0.name) }.max() ?? 0
         let done = jobs.allSatisfy { !$0.phase.isActive }
         let phase: Phase = t < 0 ? .waiting : !done ? .running : jobs.contains { $0.phase == .failed } ? .failed : .passed
-        return Run(id: id, workflow: workflow, number: id, branch: "main", phase: phase, started: start,
-                   finished: done ? jobs.compactMap(\.finished).max() : nil, jobs: jobs, typical: length)
+        return Run(id: id, workflow: workflow, number: id, branch: branch, phase: phase, started: start,
+                   finished: done ? jobs.compactMap(\.finished).max() : nil, title: title, jobs: jobs, artifacts: done ? artifacts : [], typical: length)
     }
 }
 
+/// An issue or pull request of the sample, with what people said about it.
+struct DemoThread {
+    let repo: String, number: Int, title: String, isPullRequest: Bool, state: ThreadState, author: String
+    /// Hours since it was opened.
+    let age: Double
+    var tags: [String] = [], text = "", talk: [(who: String, text: String)] = []
+    var checks: Phase?, added = 0, removed = 0, review = ReviewState.none
+
+    var opened: Double { age * 3600 }
+    /// The name its branch would have.
+    var branch: String {
+        let small: Set = ["a", "the", "to", "in", "on", "by", "of", "at", "for", "from", "when", "with", "how", "is", "it", "what", "s", "t", "they", "re", "before", "into", "come"]
+        return title.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { !small.contains($0) }.prefix(4).joined(separator: "-")
+    }
+    func summary(_ now: Date) -> ThreadSummary {
+        ThreadSummary(repo: repo, number: number, title: title, isPullRequest: isPullRequest, state: state, author: DemoFeed.person(author), comments: talk.count,
+                      updated: now - opened / 2, checks: checks, opened: now - opened, additions: added, deletions: removed, tags: tags.map(DemoFeed.tag), review: review)
+    }
+}
+
+/// Made-up people and projects. The lists, the counts, the runs and the opened pages all come from here, so they agree with each other.
 enum DemoFeed {
+    static let you = "robin-halvard"
+    static func person(_ name: String) -> Person { Person(login: name, avatar: nil) }
+    static func tag(_ name: String) -> Tag {
+        let hex: UInt32 = switch name {
+        case "bug": 0xD73A4A
+        case "idea": 0xA2EEEF
+        case "docs": 0x0075CA
+        case "accessibility": 0xFBCA04
+        case "speed": 0xF9A03F
+        case "dependencies": 0x6E7781
+        default: 0x2DA44E
+        }
+        return Tag(name: name, hex: hex)
+    }
+
+    // MARK: Workflows
+
     static let tests: [DemoRun.Plan] = [
         ("Lint", [], [("Check out code", 3), ("Lint", 9)]),
         ("Test", [], [("Check out code", 3), ("Install packages", 12), ("Unit tests", 18), ("Integration tests", 22)]),
         ("Build", ["Lint", "Test"], [("Compile", 14), ("Upload build", 6)]),
     ]
     static let site: [DemoRun.Plan] = [("Publish", [], [("Check out code", 5), ("Build pages", 40), ("Publish", 15)])]
+    static let shop: [DemoRun.Plan] = [
+        ("Type check", [], [("Check out code", 3), ("Install packages", 21), ("Type check", 17)]),
+        ("Unit tests", [], [("Check out code", 3), ("Install packages", 20), ("Unit tests", 26)]),
+        ("Browser tests", ["Type check"], [("Check out code", 3), ("Start the shop", 11), ("Browser tests", 58)]),
+        ("Preview", ["Type check", "Unit tests"], [("Build pages", 34), ("Publish", 9)]),
+    ]
+    static let books: [DemoRun.Plan] = [
+        ("Lint", [], [("Check out code", 3), ("Lint", 8)]),
+        ("Test on macOS", [], [("Check out code", 4), ("Compile", 41), ("Unit tests", 19), ("Integration tests", 27)]),
+        ("Test on Linux", [], [("Check out code", 3), ("Compile", 52), ("Unit tests", 16)]),
+        ("Migrations", ["Lint"], [("Start a database", 9), ("Migrate up and down", 14)]),
+        ("Build", ["Test on macOS", "Test on Linux"], [("Compile", 48), ("Upload build", 6)]),
+    ]
+    /// What runs in a repository. The others have no workflows.
+    static func workflow(_ repo: String) -> (name: String, plan: [DemoRun.Plan])? {
+        switch repo {
+        case "northwind/storefront": ("Deploy", shop)
+        case "northwind/ledger", "northwind/mobile": ("Tests", books)
+        case "robin-halvard/field-notes", "northwind/runbooks", "northwind/design-tokens", "openshore-data/harbor-map": ("Publish", site)
+        case "robin-halvard/dotfiles", "robin-halvard/sourdough", "robin-halvard/tiny-synth", "robin-halvard/advent-of-code", "northwind/tidepool", "northwind/infra": nil
+        default: ("Tests", tests)
+        }
+    }
 
+    /// The latest run of each repository. Some are still going when the app starts.
     static func runs(_ now: Date) -> [String: DemoRun] {
-        [
-            "northwind/atlas-api": DemoRun(id: 812, workflow: "Tests", plan: tests, start: now - 24),
-            "northwind/storefront": DemoRun(id: 1290, workflow: "Deploy", plan: site, start: now - 48),
-            "northwind/ledger": DemoRun(id: 344, workflow: "Tests", plan: tests, start: now - 1500, failing: "Integration tests"),
-            "sample-user/tidepool": DemoRun(id: 77, workflow: "Tests", plan: tests, start: now + 7),
-            "sample-user/field-notes": DemoRun(id: 58, workflow: "Publish", plan: site, start: now - 11_000),
+        func latest(_ repo: String, _ id: Int, _ start: Date, _ title: String, failing: String? = nil, artifacts: [Artifact] = []) -> DemoRun {
+            let workflow = workflow(repo) ?? ("Tests", tests)
+            return DemoRun(id: id, workflow: workflow.name, plan: workflow.plan, start: start, failing: failing, title: title, artifacts: artifacts)
+        }
+        return [
+            "northwind/atlas-api": latest("northwind/atlas-api", 812, now - 24, "Round coordinates to six places"),
+            "northwind/storefront": latest("northwind/storefront", 1290, now - 71, "Keep the cart when signing in"),
+            "northwind/ledger": latest("northwind/ledger", 344, now - 1500, "Show who booked an entry", failing: "Integration tests",
+                                       artifacts: [Artifact(id: 1, name: "test-report", size: 1_840_000, expired: false), Artifact(id: 2, name: "crash-logs", size: 212_000, expired: false)]),
+            "robin-halvard/tidepool": latest("robin-halvard/tidepool", 77, now + 7, "Refresh the widget after waking"),
+            "robin-halvard/field-notes": latest("robin-halvard/field-notes", 58, now - 11_000, "New post on tide tables"),
+            "robin-halvard/harbor-cam": latest("robin-halvard/harbor-cam", 126, now - 2_400, "Keep one frame a minute at night", artifacts: [Artifact(id: 3, name: "harbor-cam-arm64", size: 7_900_000, expired: false)]),
+            "robin-halvard/gpx-tidy": latest("robin-halvard/gpx-tidy", 203, now - 5_800, "Read tracks without timestamps"),
+            "robin-halvard/kite-forecast": latest("robin-halvard/kite-forecast", 91, now - 86_000, "Use the wind at ten metres"),
+            "robin-halvard/knots": latest("robin-halvard/knots", 64, now - 240_000, "Add the Zeppelin bend"),
+            "robin-halvard/inkwell": latest("robin-halvard/inkwell", 39, now - 400_000, "Search inside entries"),
+            "robin-halvard/birdsong": latest("robin-halvard/birdsong", 112, now - 620_000, "Tell the willow tit from the marsh tit"),
+            "robin-halvard/pocket-ferry": latest("robin-halvard/pocket-ferry", 48, now - 1_100_000, "Add the winter timetable"),
+            "northwind/runbooks": latest("northwind/runbooks", 412, now - 20_000, "What to do when tiles are slow"),
+            "northwind/design-tokens": latest("northwind/design-tokens", 88, now - 60_000, "Darker focus ring"),
+            "northwind/search-index": latest("northwind/search-index", 531, now - 7_200, "Match words with and without a hyphen"),
+            "northwind/mobile": latest("northwind/mobile", 977, now - 3_100, "Scan a parcel with the camera"),
+            "openshore-data/tide-tables": latest("openshore-data/tide-tables", 1604, now - 13_000, "Update 212 harbours"),
+            "openshore-data/harbor-map": latest("openshore-data/harbor-map", 149, now - 300_000, "Show depth lines"),
+            "lena-stormberg/stargazer": latest("lena-stormberg/stargazer", 71, now - 700_000, "Brighter Milky Way"),
         ]
     }
+
+    // MARK: Repositories
+
+    /// On Home, in this order.
+    static let pins = ["northwind/atlas-api", "northwind/storefront", "northwind/ledger", "robin-halvard/tidepool", "robin-halvard/field-notes", "robin-halvard/dotfiles",
+                       "robin-halvard/harbor-cam", "robin-halvard/gpx-tidy"]
 
     static func repos(_ now: Date) -> [Repo] {
-        [
-            Repo(id: "northwind/atlas-api", about: "Routing and tiles service", language: "Go", pushed: now - 90,
-                 commit: "Cache tile lookups per region", pullRequests: 4, issues: 12, checked: true),
-            Repo(id: "northwind/storefront", about: "Customer web shop", language: "TypeScript", pushed: now - 240,
-                 commit: "Move checkout to the new form", pullRequests: 9, issues: 31, checked: true),
-            Repo(id: "northwind/ledger", about: "Double-entry bookkeeping", language: "Swift", isPrivate: true, pushed: now - 1500,
-                 commit: "Round currency at the edge only", pullRequests: 2, issues: 7, checked: true),
-            Repo(id: "sample-user/tidepool", about: "Small weather widget", language: "Swift", pushed: now - 30,
-                 commit: "Read pressure in hPa", pullRequests: 1, issues: 3, checked: true),
-            Repo(id: "sample-user/field-notes", about: "Personal site", language: "HTML", pushed: now - 11_000,
-                 commit: "New post on tide tables", issues: 1, checked: true),
-            Repo(id: "sample-user/dotfiles", language: "Shell", pushed: now - 310_000, commit: "Drop unused aliases", checked: true),
-            Repo(id: "northwind/tidepool", about: "Small weather widget", language: "Swift", pushed: now - 90_000, parent: "sample-user/tidepool", checked: true),
-            Repo(id: "northwind/runbooks", about: "On-call notes", language: "Markdown", pushed: now - 600_000, issues: 4, checked: true),
-        ]
-    }
-
-    static func inbox(_ now: Date) -> [InboxItem] {
-        func item(_ title: String, _ repo: String, _ reason: String, ago: Double, _ target: Route, isPullRequest: Bool = false, isUpToYou: Bool = false) -> InboxItem {
-            InboxItem(id: title, isPullRequest: isPullRequest, title: title, repo: repo, reason: reason, date: now - ago, target: target, isUpToYou: isUpToYou)
+        func repo(_ id: String, _ about: String?, _ language: String, pushed ago: Double, isPrivate: Bool = false, parent: String? = nil) -> Repo {
+            let open = threads.filter { $0.repo == id && ($0.state == .open || $0.state == .draft) }
+            return Repo(id: id, about: about, language: language, isPrivate: isPrivate, canWrite: true, pushed: now - ago, parent: parent, commit: runs(now)[id]?.title, defaultBranch: "main",
+                        pullRequests: open.count { $0.isPullRequest }, issues: open.count { !$0.isPullRequest }, checked: true)
         }
-        let shop = "northwind/storefront", atlas = "northwind/atlas-api", ledger = "northwind/ledger"
         return [
-            item("Move checkout to the new form", shop, "Review requested", ago: 400, .thread(shop, 1288), isPullRequest: true, isUpToYou: true),
-            item("Tests workflow run failed for main branch", ledger, "Workflow finished", ago: 1440, .repo(ledger, .runs)),
-            item("Tiles flicker when zooming quickly", atlas, "Mentioned", ago: 2900, .thread(atlas, 402)),
-            item("Keep the cart when signing in", shop, "New reply", ago: 5200, .thread(shop, 1281), isPullRequest: true),
-            item("Totals differ by one cent on refunds", ledger, "Assigned to you", ago: 7800, .thread(ledger, 88), isUpToYou: true),
-            item("Atlas 3.4", atlas, "You follow this", ago: 90_000, .release(atlas, 34)),
+            repo("robin-halvard/tidepool", "Tides and weather in a small desktop widget", "Swift", pushed: 30),
+            repo("robin-halvard/harbor-cam", "Time-lapse camera for a Raspberry Pi and a view of the sea", "Rust", pushed: 2_400),
+            repo("robin-halvard/gpx-tidy", "Cleans up GPS tracks before you share them", "Python", pushed: 5_800),
+            repo("robin-halvard/field-notes", "My site: walks, birds and the odd recipe", "HTML", pushed: 11_000),
+            repo("robin-halvard/kite-forecast", "Is there enough wind after work?", "TypeScript", pushed: 86_000),
+            repo("robin-halvard/knots", "Forty knots, drawn step by step, without a connection", "Kotlin", pushed: 240_000),
+            repo("robin-halvard/dotfiles", "Shell, editor and Git settings", "Shell", pushed: 310_000),
+            repo("robin-halvard/inkwell", "A journal that never leaves the Mac", "Swift", pushed: 400_000, isPrivate: true),
+            repo("robin-halvard/birdsong", "Guesses which bird that was, from ten seconds of sound", "Python", pushed: 620_000),
+            repo("robin-halvard/pocket-ferry", "When does the last ferry leave?", "Swift", pushed: 1_100_000),
+            repo("robin-halvard/sourdough", "Hydration calculator and a log of the starter", "JavaScript", pushed: 1_900_000),
+            repo("robin-halvard/tiny-synth", "A synthesizer in 400 lines", "C", pushed: 4_700_000),
+            repo("robin-halvard/advent-of-code", "A bit late every day", "Rust", pushed: 9_800_000),
+            repo("northwind/atlas-api", "Routing and map tiles service", "Go", pushed: 90),
+            repo("northwind/storefront", "Customer web shop", "TypeScript", pushed: 240),
+            repo("northwind/ledger", "Double-entry bookkeeping", "Swift", pushed: 1_500, isPrivate: true),
+            repo("northwind/mobile", "The courier app: parcels, routes and signatures", "Kotlin", pushed: 3_100, isPrivate: true),
+            repo("northwind/search-index", "Finds products while you type", "Rust", pushed: 7_200),
+            repo("northwind/runbooks", "What to do when something breaks at night", "Markdown", pushed: 20_000),
+            repo("northwind/design-tokens", "Colors, type and spacing for every Northwind product", "CSS", pushed: 60_000),
+            repo("northwind/tidepool", "Tides and weather in a small desktop widget", "Swift", pushed: 90_000, parent: "robin-halvard/tidepool"),
+            repo("northwind/infra", "Servers, networks and who may touch them", "HCL", pushed: 170_000, isPrivate: true),
+            repo("openshore-data/tide-tables", "Tide predictions for 2,400 harbours, free to use", "Python", pushed: 13_000),
+            repo("openshore-data/harbor-map", "Depths, moorings and fuel on one chart", "TypeScript", pushed: 300_000),
+            repo("lena-stormberg/stargazer", "Tonight's sky from your own coordinates", "C++", pushed: 700_000),
         ]
     }
 
+    // MARK: Lists
+
+    static func thread(_ repo: String, _ number: Int) -> DemoThread? { threads.first { $0.repo == repo && $0.number == number } }
+    private static func pick(_ now: Date, _ found: [(String, Int)]) -> [ThreadSummary] { found.compactMap { thread($0.0, $0.1)?.summary(now) } }
     static func waiting(_ now: Date) -> [ThreadSummary] {
-        [thread("northwind/storefront", 1288, "Move checkout to the new form", by: "mira-l", at: now - 9000, checks: .passed, added: 214, removed: 96, tag: Tag(name: "checkout", hex: 0x0E8A16), review: .needed, comments: 4),
-         thread("northwind/ledger", 88, "Totals differ by one cent on refunds", isPullRequest: false, by: "tomasz-w", at: now - 7800, tag: Tag(name: "bug", hex: 0xD73A4A), comments: 3)]
+        pick(now, [("northwind/storefront", 1288), ("northwind/ledger", 88), ("robin-halvard/gpx-tidy", 46), ("robin-halvard/tidepool", 21)])
     }
     static func mine(_ now: Date) -> [ThreadSummary] {
-        [thread("northwind/atlas-api", 431, "Cache tile lookups per region", at: now - 20_000, checks: .running, added: 88, removed: 12, review: .approved, comments: 2),
-         thread("northwind/ledger", 97, "Round currency at the edge only", at: now - 95_000, checks: .failed, added: 41, removed: 57, review: .changesRequested, comments: 7),
-         thread("sample-user/tidepool", 18, "Read pressure in hPa", state: .draft, at: now - 190_000, checks: .passed, added: 19, removed: 4)]
+        threads.filter { $0.isPullRequest && $0.author == you && ($0.state == .open || $0.state == .draft) }.sorted { $0.age < $1.age }.map { $0.summary(now) }
     }
-    private static func thread(_ repo: String, _ number: Int, _ title: String, isPullRequest: Bool = true, state: ThreadState = .open, by author: String = "sample-user", at opened: Date,
-                               checks: Phase? = nil, added: Int = 0, removed: Int = 0, tag: Tag? = nil, review: ReviewState = .none, comments: Int = 0) -> ThreadSummary {
-        ThreadSummary(repo: repo, number: number, title: title, isPullRequest: isPullRequest, state: state, author: Person(login: author, avatar: nil), comments: comments, updated: opened,
-                      checks: checks, opened: opened, additions: added, deletions: removed, tags: tag.map { [$0] } ?? [], review: review)
+    static func inbox(_ now: Date) -> [InboxItem] {
+        func item(_ repo: String, _ number: Int, _ reason: String, ago: Double) -> InboxItem {
+            let found = thread(repo, number)
+            return InboxItem(id: "\(repo)#\(number)", isPullRequest: found?.isPullRequest ?? false, title: found?.title ?? "", repo: repo, reason: reason, date: now - ago,
+                             target: .thread(repo, number), isUpToYou: reason == "Review requested" || reason == "Assigned to you")
+        }
+        func other(_ repo: String, _ title: String, _ reason: String, ago: Double, _ target: Route) -> InboxItem {
+            InboxItem(id: title, isPullRequest: false, title: title, repo: repo, reason: reason, date: now - ago, target: target)
+        }
+        let shop = "northwind/storefront", atlas = "northwind/atlas-api", ledger = "northwind/ledger", tidepool = "robin-halvard/tidepool"
+        return [
+            item(shop, 1288, "Review requested", ago: 400),
+            other(ledger, "Tests workflow run failed for main branch", "Workflow finished", ago: 1_440, .run(ledger, 344)),
+            item(atlas, 402, "Mentioned", ago: 2_900),
+            item("robin-halvard/gpx-tidy", 46, "Review requested", ago: 4_100),
+            item(shop, 1281, "New reply", ago: 5_200),
+            item(ledger, 88, "Assigned to you", ago: 7_800),
+            item(tidepool, 21, "Review requested", ago: 11_500),
+            item(atlas, 431, "New activity on yours", ago: 16_000),
+            item(shop, 1290, "Mentioned", ago: 24_000),
+            item(ledger, 97, "New activity on yours", ago: 41_000),
+            item(tidepool, 19, "New reply", ago: 66_000),
+            other(atlas, "Atlas 3.4", "You follow this", ago: 90_000, .release(atlas, 34)),
+            item("openshore-data/tide-tables", 318, "New reply", ago: 130_000),
+            item("robin-halvard/harbor-cam", 32, "New activity on yours", ago: 180_000),
+        ]
     }
 }

@@ -104,11 +104,13 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct CodeSizeTests {
             }
             try await pause(0.2)
         }
-        try await click(857); #expect(store.codeSize == 13)
-        try await click(829); #expect(store.codeSize == 11.5)
-        try await click(829); #expect(store.codeSize == 10)
+        // "Run failed jobs again" sits to the right of them.
+        let again = 172.0
+        try await click(857 - again); #expect(store.codeSize == 13)
+        try await click(829 - again); #expect(store.codeSize == 11.5)
+        try await click(829 - again); #expect(store.codeSize == 10)
         // The size beside them leads back to normal.
-        try await click(796); #expect(store.codeSize == 11.5)
+        try await click(796 - again); #expect(store.codeSize == 11.5)
     }
 
     @Test func biggerWorksWithoutShift() async throws {

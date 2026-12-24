@@ -52,14 +52,14 @@ import Testing
     @Test func pinning() {
         let store = Store(environment: ["MERGROVE_DEMO": "1"])
         store.togglePin("northwind/runbooks"); #expect(store.pinned.last == "northwind/runbooks")
-        store.movePin("northwind/runbooks", to: 0); #expect(store.cards.first?.id == "northwind/runbooks" && store.pinned.count == 7)
+        store.movePin("northwind/runbooks", to: 0); #expect(store.cards.first?.id == "northwind/runbooks" && store.pinned.count == DemoFeed.pins.count + 1)
         store.movePin("northwind/runbooks", to: 99); #expect(store.pinned.first == "northwind/runbooks")
-        store.togglePin("northwind/runbooks"); #expect(!store.isPinned("northwind/runbooks") && store.pinned.count == 6)
+        store.togglePin("northwind/runbooks"); #expect(!store.isPinned("northwind/runbooks") && store.pinned == DemoFeed.pins)
     }
     @Test func sharedRepositoriesAreSeparate() {
         let store = Store(environment: ["MERGROVE_DEMO": "1"])
-        #expect(store.list.map(\.owner) == ["sample-user", "sample-user", "sample-user"])
-        #expect(store.sharedGroups.map(\.owner) == ["northwind"] && store.sharedGroups[0].repos.count == 5)
+        #expect(!store.list.isEmpty && store.list.allSatisfy { $0.owner == DemoFeed.you })
+        #expect(store.sharedGroups.map(\.owner) == ["northwind", "openshore-data", "lena-stormberg"] && store.sharedGroups[0].repos.count == 9)
         store.search = "tiles"; #expect(store.inboxGroups.count == 1 && store.list.isEmpty && store.sharedGroups[0].repos.count == 1)
     }
     @Test func pinsWithTheSameNameShowTheirOwner() {
