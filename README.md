@@ -7,12 +7,12 @@
 <p align="center">GitHub as a native Mac app: your repositories, reviews and workflow runs, without the clutter.</p>
 
 <p align="center">
-  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mergrove-v1.0.0/Mergrove-1.0.0.dmg"><img src="docs/download.png" width="208" alt="Download Mergrove for Mac"></a>
+  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mergrove-v1.1.0/Mergrove-1.1.0.dmg"><img src="docs/download.png" width="208" alt="Download Mergrove for Mac"></a>
 </p>
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/home.png" alt="Home: eight pinned repositories with the state of their workflows, above what waits for a review, your pull requests and unread notifications"></td>
+    <td width="50%"><img src="docs/home.png" alt="Home: eight pinned repositories with the state of their workflows, above what waits for a review, your pull requests, unread notifications and your latest activity"></td>
     <td width="50%"><img src="docs/inbox.png" alt="Inbox: notifications grouped by repository, with an issue and its comments open beside them"></td>
   </tr>
   <tr>
@@ -80,7 +80,7 @@ the website's job. The arrow at the top right opens the page you're on in your b
 
 ## Install
 
-Download `Mergrove-1.0.0.dmg` from the [1.0.0 release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mergrove-v1.0.0),
+Download `Mergrove-1.1.0.dmg` from the [1.1.0 release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mergrove-v1.1.0),
 open it and drag Mergrove into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then
