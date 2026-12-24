@@ -20,14 +20,6 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ListTests {
         let second = body.contains(#""c":"two""#)
         return (200, #"{"data":{"repository":{"\#(kind)":{"totalCount":3,"pageInfo":{"hasNextPage":\#(!second),"endCursor":"two"},"nodes":[\#((second ? [2, 3] : [1, 2]).map(item).joined(separator: ","))]}}}}"#)
     }
-    func press(_ title: String, in window: NSWindow?) async throws {
-        func find(_ view: NSView?) -> NSButton? {
-            guard let view else { return nil }
-            if let button = view as? NSButton, button.title == title { return button }
-            return view.subviews.lazy.compactMap(find).first
-        }
-        try #require(find(window?.contentView), "no button called \(title)").performClick(nil)
-    }
     func until(_ done: () -> Bool) async throws { for _ in 0..<50 where !done() { try await Task.sleep(for: .seconds(0.1)) }; #expect(done()) }
     func show(_ view: some View, height: Double = 560) -> NSWindow {
         _ = NSApplication.shared
@@ -129,6 +121,6 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ListTests {
         try await until { window.attachedSheet != nil }
         func words(_ view: NSView?) -> [String] { view.map { ($0 as? NSTextField).map { [$0.stringValue] } ?? $0.subviews.flatMap(words) } ?? [] }
         #expect(words(window.attachedSheet?.contentView).contains { $0.contains("1 check failed.") })
-        try await press("Cancel", in: window.attachedSheet)
+        try await button("Cancel", in: window.attachedSheet).performClick(nil)
     }
 } }

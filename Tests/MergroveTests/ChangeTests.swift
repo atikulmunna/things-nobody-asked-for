@@ -65,13 +65,8 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ChangeTests {
         #expect(FakeGitHub.sent[1].body == #"{"state":"open"}"#)
     }
     /// Presses a button by its title, in the window or the dialog attached to it.
-    func press(_ title: String, in window: NSWindow?) async throws {
-        func find(_ view: NSView?) -> NSButton? {
-            guard let view else { return nil }
-            if let button = view as? NSButton, button.title == title { return button }
-            return view.subviews.lazy.compactMap(find).first
-        }
-        try #require(find(window?.contentView), "no button called \(title)").performClick(nil)
+    func press(_ title: String, in window: @autoclosure () -> NSWindow?) async throws {
+        try await button(title, in: window()).performClick(nil)
         try await Task.sleep(for: .seconds(0.5))
     }
     func show(_ view: some View) async throws -> NSWindow {
@@ -133,7 +128,7 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ChangeTests {
         #expect(scroll.documentVisibleRect.minY < 5)
         FakeGitHub.answer = (200, answer(closed: true))
         try await click(window, 735, 412)
-        try await press("Close", in: try #require(window.attachedSheet))
+        try await press("Close", in: window.attachedSheet)
         try await Task.sleep(for: .seconds(1.2))
         let end = scroll.documentView!.frame.height
         #expect(FakeGitHub.sent.contains { $0.line == "PATCH https://api.github.com/repos/a/b/pulls/12" })
@@ -208,3 +203,14 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ChangeTests {
         #expect(try thread("CLEAN", permission: "READ")?.canMerge == false && thread("CLEAN", draft: true)?.mergeProblem == "Still a draft")
     }
 } }
+
+/// Finds a button by its title. A dialog can be there a moment before its buttons are, above all on a busy Mac.
+@MainActor func button(_ title: String, in window: @autoclosure () -> NSWindow?) async throws -> NSButton {
+    func find(_ view: NSView?) -> NSButton? {
+        guard let view else { return nil }
+        if let button = view as? NSButton, button.title == title { return button }
+        return view.subviews.lazy.compactMap(find).first
+    }
+    for _ in 0..<50 where find(window()?.contentView) == nil { try await Task.sleep(for: .seconds(0.1)) }
+    return try #require(find(window()?.contentView), "no button called \(title)")
+}
