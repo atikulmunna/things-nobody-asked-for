@@ -24,6 +24,13 @@ enum DemoPeople {
         }
         return people.sorted { ($0.commits, $1.id) > ($1.commits, $0.id) }
     }
+    /// Everybody's weeks, which add up to the commits on the list.
+    static func team(_ repo: String, _ now: Date) -> Team {
+        Team(contributors(repo, now).map { one in
+            let weeks = one.id == DemoFeed.you ? DemoFeed.part(repo, now).work?.weeks ?? [] : DemoFeed.weeks(one.commits, number(repo + one.id), now)
+            return Team.Member(person: one.person, weeks: weeks.filter { $0.commits > 0 })
+        })
+    }
     static func access(_ repo: String, _ now: Date) -> Access {
         let owner = String(repo.split(separator: "/")[0]), mates = contributors(repo, now).map(\.id).filter { $0 != DemoFeed.you && $0 != owner }
         func member(_ name: String, _ role: String) -> Access.Member { Access.Member(person: DemoFeed.person(name), role: role) }

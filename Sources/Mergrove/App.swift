@@ -57,6 +57,7 @@ struct RouteView: View {
         case .run(let repo, let id): RunPage(repo: repo, id: id)
         case .commit(let repo, let sha): CommitPage(repo: repo, sha: sha)
         case .release(let repo, let id): ReleasePage(repo: repo, id: id)
+        case .contributor(let repo, let login): ContributorPage(repo: repo, login: login)
         case .file(let repo, let path, let ref): FilePage(repo: repo, path: path, ref: ref)
         }
     }

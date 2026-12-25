@@ -136,7 +136,7 @@ struct InboxGlyph: View {
     var body: some View {
         switch item.target {
         case .release: Image(systemName: "tag").foregroundStyle(Palette.lichen).frame(width: 18).accessibilityHidden(true)
-        case .repo(_, .runs, _): Image(systemName: TabIcon.runs.symbol).foregroundStyle(Palette.lichen).frame(width: 18).accessibilityHidden(true)
+        case .run, .repo(_, .runs, _): Image(systemName: TabIcon.runs.symbol).foregroundStyle(Palette.lichen).frame(width: 18).accessibilityHidden(true)
         default: KindGlyph(isPullRequest: item.isPullRequest)
         }
     }
@@ -145,10 +145,9 @@ struct InboxGlyph: View {
 /// A notification's title and why you got it, which stands out when it is up to you.
 struct InboxLines: View {
     let item: InboxItem, detail: String
-    var dimmed = false
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(item.title).font(.body13).foregroundStyle(dimmed ? Palette.lichen : Palette.mist)
+            Text(item.title).font(.body13).foregroundStyle(Palette.mist)
             HStack(spacing: 8) {
                 Text(item.reason).foregroundStyle(item.isUpToYou ? Palette.amber : Palette.lichen).layoutPriority(1)
                 Text(detail).foregroundStyle(Palette.lichen)

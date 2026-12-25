@@ -142,7 +142,7 @@ struct TextTests {
             case .item(let d, let m, let t): "\(d)\(m):\(String(t.characters))"
             case .code(let c, _): "code:\(c)"
             case .diagram: "diagram"
-            case .table(let rows): "table:" + rows.map { $0.map { $0.map(piece).joined(separator: "+") }.joined(separator: "|") }.joined(separator: "/")
+            case .table(let rows, let titled, _): (titled ? "table:" : "grid:") + rows.map { $0.map { $0.map(piece).joined(separator: "+") }.joined(separator: "|") }.joined(separator: "/")
             case .image(let url, let alt, let size, let link): piece(.image(url, alt: alt, size: size, link: link))
             case .rule: "rule"
             }
@@ -165,6 +165,29 @@ struct TextTests {
         #expect(blocks("a | b\n--|--\n1<br>2 | 3\n\nfour<br>five") == ["table:a|b/1\n2|3", "text:four\nfive"])
         #expect(blocks("| a |\n|---|\n| ![CI](https://img.shields.io/x.svg) x |") == ["table:a/x"])
     }
+    @Test func tablesInHTMLAreTables() {
+        // Indented as people write it, which would be code if the tags were just dropped.
+        #expect(blocks("<table>\n  <tr>\n    <td width=\"50%\"><img src=\"a.png\" alt=\"A\"></td>\n    <td><img src=\"b.png\" alt=\"B\"></td>\n  </tr>\n\n  <tr>\n    <td>one | two</td>\n  </tr>\n</table>\n\nAfter")
+            == ["grid:image:A:a.png|image:B:b.png/one | two", "text:After"])
+        #expect(blocks("<table><thead><tr><th>Key</th><th>Does</th></tr></thead><tr><td><code>a</code><td>First<br>second</table>") == ["table:Key|Does/a|First\nsecond"])
+        #expect(blocks("<table></table>\n\nText") == ["text:Text"])
+        #expect(blocks("| | |\n|---|---|\n| a | b |") == ["grid:a|b"])
+    }
+    @Test func indentedHTMLIsNotCode() {
+        #expect(blocks("<div>\n    <p>\n        Words\n    </p>\n</div>") == ["text:Words"])
+        #expect(blocks("Text\n\n    let a = 1") == ["text:Text", "code:let a = 1"])
+    }
+    @Test func whatAPageCentersIsCentered() {
+        func centered(_ text: String) -> [Bool] { Markdown.blocks(Markdown.tidy(text, breaks: false), repo: "a/b").map(\.centered) }
+        let page = "<p align=\"center\">\n  <img src=\"a.png\">\n</p>\n\n<h1 align=\"center\">Name</h1>\n\n<div style=\"text-align: center\">\n\nOne\n\nTwo\n\n</div>\n\nThree"
+        #expect(centered(page) == [true, true, true, true, false])
+        #expect(blocks(page) == ["image:Image:a.png", "h1:Name", "text:One", "text:Two", "text:Three"])
+        let title = "<h1>\n<p align=\"center\">\n  <img src=\"a.png\">\n  <br>Name\n</h1>"
+        #expect(blocks(title) == ["image:Image:a.png", "h1:Name"] && centered(title) == [true, true])
+        #expect(centered("<p align=\"center\">Never closed\n\nText") == [false, false])
+        let columns = Markdown.blocks("| a | b |\n|:---:|---|\n| 1 | 2 |", repo: "a/b").compactMap { if case .table(_, _, let centered) = $0.block { centered } else { nil } }
+        #expect(columns == [[0]])
+    }
     @Test func picturesKeepTheirSize() {
         #expect(blocks("<img width=160 src='a.png'>") == ["image:Image:a.png:160x0"]); #expect(blocks("<img src=\"a.png\" height=\"40px\" data-width=\"9\">") == ["image:Image:a.png:0x40"])
         #expect(blocks("<img src=\"a.png\" width=\"50%\">") == ["image:Image:a.png"])
@@ -175,6 +198,7 @@ struct TextTests {
         #expect(blocks("[![Shot](a.png)](docs/b.md) and [![Top](c.png)](#top)") == ["image:Shot:a.png->https://github.com/a/b/blob/HEAD/docs/b.md", "image:Top:c.png", "text:and"])
         #expect(blocks("| a |\n|---|\n| [![Get](g.png)](https://a.com/x) |") == ["table:a/image:Get:g.png->https://a.com/x"])
         #expect(blocks("[![A](a.png#gh-dark-mode-only) ![B](b.png \"B\")](https://a.com/badge) text") == ["image:A:a.png->https://a.com/badge", "image:B:b.png->https://a.com/badge", "text:text"])
+        #expect(blocks("| a |\n|---|\n| <a href=\"https://a.com/x\"><img src=\"g.png\" width=\"64\" alt=\"G\"><br>**Name**</a> |") == ["table:a/image:G:g.png:64x0->https://a.com/x+Name"])
         // Nothing from another site loads on its own, so these stay words that link.
         #expect(blocks("[![CI](https://img.shields.io/x.svg)](https://a.com) [![Tip](https://b.com/tip.png)](https://b.com)") == ["text:CI Tip"])
         #expect(blocks("`[![A](a.png)](b)`") == ["text:[![A](a.png)](b)"])

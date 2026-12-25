@@ -68,6 +68,8 @@ struct AboutColumn: View {
     @Environment(Store.self) private var store
     let repo: Repo
     @Binding var tab: RepoTab
+    /// Which half of the People tab.
+    @Binding var access: Bool
 
     var body: some View {
         // Once it's known that you can change the repository, there is more to ask.
@@ -94,12 +96,12 @@ struct AboutColumn: View {
                 }
                 if !about.contributors.isEmpty {
                     section("Contributors", about.contributors.count.formatted() + (about.hasMoreContributors ? "+" : ""), .people) {
-                        faces(about.contributors.map { ($0.person, "\($0.id), \($0.commits.formatted()) commit\($0.commits == 1 ? "" : "s")") })
+                        faces(about.contributors.map { ($0.person, "\($0.id), \($0.commits.formatted()) commit\($0.commits == 1 ? "" : "s")") }) { store.open(.contributor(repo.id, $0.login)) }
                     }
                 }
                 if let members = about.members {
-                    section("Collaborators", members.count > 1 ? members.count.formatted() : "", .people) {
-                        if members.count > 1 { faces(members.map { ($0.person, "\($0.id), \($0.role)") }) } else { Text("Only you").font(.small).foregroundStyle(Palette.lichen) }
+                    section("Collaborators", members.count > 1 ? members.count.formatted() : "", .people, access: true) {
+                        if members.count > 1 { faces(members.map { ($0.person, "\($0.id), \($0.role)") }) { _ in show(.people, access: true) } } else { Text("Only you").font(.small).foregroundStyle(Palette.lichen) }
                     }
                 }
                 if !about.languages.isEmpty {
@@ -114,9 +116,10 @@ struct AboutColumn: View {
         .frame(width: Self.width, alignment: .topLeading)
     }
 
-    private func section(_ title: String, _ count: String, _ goal: RepoTab, @ViewBuilder _ content: () -> some View) -> some View {
+    private func show(_ goal: RepoTab, access half: Bool = false) { access = half; withAnimation(.snappy(duration: 0.28)) { tab = goal } }
+    private func section(_ title: String, _ count: String, _ goal: RepoTab, access half: Bool = false, @ViewBuilder _ content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            Button { withAnimation(.snappy(duration: 0.28)) { tab = goal } } label: {
+            Button { show(goal, access: half) } label: {
                 HStack(spacing: 6) { Text(title).font(.strong13).foregroundStyle(Palette.mist); Text(count).font(.small).foregroundStyle(Palette.lichen).monospacedDigit() }.contentShape(.rect)
             }
             .buttonStyle(Press()).help("Show all")
@@ -124,10 +127,10 @@ struct AboutColumn: View {
         }
     }
     /// Two rows at most.
-    private func faces(_ people: [(person: Person, help: String)]) -> some View {
+    private func faces(_ people: [(person: Person, help: String)], open: @escaping (Person) -> Void) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(26), spacing: 6), count: 7), alignment: .leading, spacing: 6) {
             ForEach(people.prefix(14), id: \.person.login) { one in
-                Button { withAnimation(.snappy(duration: 0.28)) { tab = .people } } label: { Avatar(person: one.person, size: 26) }.buttonStyle(Press()).help(one.help).accessibilityLabel(one.help)
+                Button { open(one.person) } label: { Avatar(person: one.person, size: 26) }.buttonStyle(Press()).help(one.help).accessibilityLabel(one.help)
             }
         }
     }

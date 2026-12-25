@@ -9,6 +9,8 @@ struct RepoPage: View {
     /// The branch or commit the readme and the files come from.
     @State var ref = "HEAD"
     @State private var open = true
+    /// Who has access, instead of who contributed.
+    @State private var access = false
     @State private var showsCode = false
 
     private var repo: Repo { store.repos[id] ?? Repo(id: id) }
@@ -54,6 +56,7 @@ struct RepoPage: View {
                     Spacer(minLength: 0).layoutPriority(-2)
                     if showsCode { ZoomButtons().ifItFits() }
                     if tab == .pulls || tab == .issues { Tabs(items: [(true, "Open"), (false, "Closed")], selection: $open) }
+                    if tab == .people, repo.canWrite { Tabs(items: [(false, "Contributors"), (true, "Collaborators")], selection: $access) }
                     if tab == .readme || tab == .code { BranchButton(repo: id, ref: $ref) }
                 }
                 .padding(.top, 10)
@@ -77,7 +80,7 @@ struct RepoPage: View {
                         MarkdownView(source: text, repo: id, ref: ref, breaks: false, skipTitle: repo.name).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
-                    AboutColumn(repo: repo, tab: $tab)
+                    AboutColumn(repo: repo, tab: $tab, access: $access)
                 }
             }
             .id(ref)
@@ -111,22 +114,7 @@ struct RepoPage: View {
                 }
             }
         case .people:
-            let key = "contributors/\(id)"
-            page(inset: 18) {
-                VStack(alignment: .leading, spacing: 26) {
-                    if repo.canWrite { AccessList(repo: repo) }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Contributors").font(.strong13).foregroundStyle(Palette.mist).frame(height: 28).padding(.horizontal, 12)
-                        Loaded(key, amount: rows[key] ?? 0) { try await store.github().contributors(id, count: rows[key] ?? store.known(key)) } content: { people in
-                            LazyVStack(spacing: 1) {
-                                ForEach(people.items) { ContributorRow(contributor: $0, most: people.items[0].commits) }
-                                more(people, key, 100)
-                                if people.items.isEmpty { Empty(text: "Nobody has committed here yet") }
-                            }
-                        }
-                    }
-                }
-            }
+            page(inset: 18) { if access, repo.canWrite { AccessList(repo: repo) } else { ContributorList(repo: repo) } }
         }
     }
 

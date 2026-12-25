@@ -119,7 +119,7 @@ actor GitHubClient {
     func getWhenReady<T: Decodable & Sendable>(_ path: String) async throws -> [T]? {
         let (data, response) = try await send(try await request(path))
         // An empty repository has no answer at all.
-        return response.statusCode == 202 ? nil : response.statusCode == 204 ? [] : try Self.decode(data)
+        return response.statusCode == 202 ? nil : response.statusCode == 204 ? [] : try await Self.decodeAside(data)
     }
 
     func query<T: Decodable & Sendable>(_ text: String, _ variables: [String: any Sendable] = [:]) async throws -> T {
@@ -266,6 +266,8 @@ actor GitHubClient {
         }
     }
 
+    /// For answers so large that the client would keep other questions waiting while it reads them.
+    @concurrent nonisolated static func decodeAside<T: Decodable & Sendable>(_ data: Data) async throws -> T { try decode(data) }
     static func decode<T: Decodable>(_ data: Data) throws -> T {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -344,13 +346,13 @@ enum API {
     struct Thread: Decodable, Sendable {
         struct Subject: Decodable, Sendable { let title: String, url: String?, type: String }
         struct Repository: Decodable, Sendable { let fullName: String }
-        let id: String, reason: String, updatedAt: Date, subject: Subject, repository: Repository
+        let id: String, reason: String, unread: Bool?, updatedAt: Date, subject: Subject, repository: Repository
 
         var model: InboxItem {
             InboxItem(id: id, isPullRequest: subject.type == "PullRequest", title: subject.title, repo: repository.fullName,
                       reason: Self.words[reason] ?? "You follow this", date: updatedAt,
                       target: Self.target(subject.url, type: subject.type, repo: repository.fullName),
-                      isUpToYou: ["review_requested", "assign", "security_alert"].contains(reason))
+                      isUpToYou: ["review_requested", "assign", "security_alert"].contains(reason), isRead: unread == false)
         }
 
         static let words = [

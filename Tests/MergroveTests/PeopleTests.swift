@@ -18,6 +18,73 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct PeopleTests {
         "[" + names.map { #"{"login":"\#($0)","avatar_url":"https://avatars.githubusercontent.com/u/1?v=4",\#(more)}"# }.joined(separator: ",") + "]"
     }
 
+    /// One week for each pair of a number since 1970 and its commits, with ten lines added and three removed for every commit.
+    private func weeks(_ all: [(Int, Int)]) -> [Team.Week] { all.map { Team.Week(start: Team.start($0.0), commits: $0.1, added: $0.1 * 10, removed: $0.1 * 3) } }
+
+    @Test func graphsGoBackAsFarAsAsked() {
+        let now = Team.start(3000), ann = weeks([(2900, 4), (2990, 2), (3000, 1)]), team = Team([Team.Member(person: Person(login: "ann", avatar: nil), weeks: ann), Team.Member(person: nil, weeks: weeks([(2990, 5)]))])
+        #expect(team.weeks.map(\.commits) == [4, 7, 1] && team.measures == Measure.allCases)
+        #expect(Span.allCases.map { team.sum(ann, $0, now: now).commits } == [1, 3, 3, 3, 7])
+        #expect(team.columns(ann, .month, most: 80, now: now).map(\.commits) == [0, 0, 0, 0, 1])
+        // 101 weeks, three to a column from the latest back.
+        let all = team.columns(ann, .all, most: 40, now: now)
+        #expect(all.count == 34 && all.allSatisfy { $0.span == 3 } && all.reduce(0) { $0 + $1.commits } == 7 && all.first?.commits == 4 && all.last?.start == Team.start(2998))
+        // More room than weeks, and a commit from the future.
+        let short = Team([Team.Member(person: nil, weeks: weeks([(2999, 1), (3007, 1)]))])
+        #expect(short.columns(short.weeks, .all, most: 80, least: 6, now: now).map(\.commits) == [0, 0, 0, 0, 1, 1])
+        #expect(Team.number(Date(timeIntervalSince1970: 1_766_275_200)) == Team.number(Date(timeIntervalSince1970: 1_766_275_200 + 604_799)))
+    }
+    @Test func rowsFollowWhatTheGraphShows() {
+        let now = Team.start(3000)
+        func member(_ name: String, _ all: [(Int, Int)]) -> Team.Member { Team.Member(person: Person(login: name, avatar: nil), weeks: weeks(all)) }
+        let team = Team([member("ann", [(2000, 9)]), member("bo", [(2999, 3)]), member("cy", [(3000, 3)])])
+        let listed = ["ann", "dee"].map { Contributor(person: Person(login: $0, avatar: nil), commits: 5) }
+        // The list counts merges too, so whoever has weeks keeps the number from there.
+        #expect(team.lines(.all, .commits, listed: listed, now: now).map { "\($0.id) \($0.amount)" } == ["ann 9", "dee 5", "bo 3", "cy 3"])
+        #expect(team.lines(.month, .added, listed: listed, now: now).map { "\($0.id) \($0.amount)" } == ["bo 30", "cy 30"])
+    }
+    @Test func scalesAreRoundAndDatesHaveRoom() {
+        #expect([0, 1, 4, 5, 15, 138, 3_900].map(WeekChart.marks) == [[0, 1], [0, 1], [0, 1, 2, 3, 4], [0, 2, 4, 6], [0, 5, 10, 15], [0, 50, 100, 150], [0, 1000, 2000, 3000, 4000]])
+        func dates(_ count: Int, _ span: Int = 1) -> [String] { WeekChart.dates((0..<count).map { Team.Week(start: Team.start(2973 - (count - 1 - $0) * span), span: span) }).map(\.text) }
+        #expect(dates(5).count == 5 && (10...13).contains(dates(53).count) && dates(53).contains { Int($0) != nil })
+        // Ten years only have room for the years.
+        #expect(dates(76, 7).count > 7 && dates(76, 7).allSatisfy { Int($0) != nil })
+    }
+    @Test func weeksAreAskedForOnceAndCountedLater() async throws {
+        FakeGitHub.answer = (202, "{}")
+        let waiting = try await store.team("a/b")
+        #expect(waiting.isCounting && waiting.pause == 4)
+        store.kept["team/a/b"] = waiting
+        #expect(try await store.team("a/b").pause == 8)
+        FakeGitHub.answer = (200, #"[{"author":null,"total":1,"weeks":[{"w":1766275200,"a":1,"d":0,"c":1}]},{"author":{"login":"ann","avatar_url":"https://avatars.githubusercontent.com/u/1?v=4"},"total":3,"weeks":[{"w":1766275200,"a":30,"d":4,"c":3},{"w":1766880000,"a":0,"d":0,"c":0}]}]"#)
+        let team = try await store.team("a/b"); store.kept["team/a/b"] = team
+        #expect(team.members.map(\.id) == ["ann", ""] && team.members[0].weeks.count == 1 && team.weeks.map(\.commits) == [4] && !team.isCounting && team.isWhole)
+        let count = FakeGitHub.sent.count
+        #expect(try await store.team("a/b") == team && FakeGitHub.sent.count == count)
+        store.refresh()
+        _ = try await store.team("a/b")
+        #expect(FakeGitHub.sent.contains { $0.line.hasSuffix("/repos/a/b/stats/contributors") } && FakeGitHub.sent.count > count)
+        // Some repositories are too large for GitHub to count.
+        FakeGitHub.answer = (422, "{}")
+        #expect(try await store.team("c/d") == Team())
+    }
+    @Test func somebodysCommitsAreTheirs() async throws {
+        FakeGitHub.answer = (200, #"[{"sha":"0123456789","commit":{"message":"Fix it\n\nFor good","author":{"name":"Bot","date":"2026-12-20T10:00:00Z"}},"author":{"login":"fix[bot]"}}]"#)
+        let commits = try await store.github().commits("a/b", by: "fix[bot]")
+        #expect(commits.map(\.headline) == ["Fix it"] && commits[0].short == "0123456" && FakeGitHub.sent.last?.line == "GET https://api.github.com/repos/a/b/commits?author=fix%5Bbot%5D&per_page=20")
+        let route = Route.contributor("a/b", "fix[bot]")
+        #expect(route.web.absoluteString == "https://github.com/a/b/commits?author=fix%5Bbot%5D" && Route(link: route.web) == route)
+        #expect(Route(link: URL(string: "https://github.com/a/b/commits/main/?author=ann")!) == .contributor("a/b", "ann") && Route(link: URL(string: "https://github.com/a/b/commits/main")!) == nil)
+    }
+    @Test func theSamplesWeeksAddUp() throws {
+        let sample = Store(environment: ["MERGROVE_DEMO": "1"])
+        for repo in sample.repos.values {
+            let team = try #require(sample.samplePage("team/\(repo.id)") as? Team), people = try #require(sample.samplePage("contributors/\(repo.id)") as? Listing<Contributor>)
+            #expect(team.lines(.all, .commits).map { "\($0.id) \($0.amount)" } == people.items.map { "\($0.id) \($0.commits)" }, "\(repo.id)")
+            for one in people.items { for commit in try #require(sample.samplePage("commits/\(repo.id)/\(one.id)") as? [Commit]) { #expect(sample.samplePage("commit/\(repo.id)/\(commit.id)") is API.FullCommit) } }
+        }
+    }
+
     @Test func releasesSayWhatTheyAre() async throws {
         let first = [release(4, "", draft: true), release(3, "Three", early: true), release(2, "Two", latest: true)].joined(separator: ","), last = release(1, "One")
         FakeGitHub.route = { _, body, _ in

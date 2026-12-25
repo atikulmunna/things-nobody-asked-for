@@ -176,6 +176,39 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ChangeTests {
         store.take([item("2", 20)]); #expect(store.inbox.map(\.id) == ["2", "1"])
         store.take([item("2", 20), item("1", 30)]); #expect(store.unread.map(\.id) == ["2", "1"])
     }
+    @Test func readOnesStayBelowTheUnread() async throws {
+        let home = try JSONDecoder().decode(API.Home.self, from: Data(#"{"mine":{"nodes":[]},"review":{"nodes":[]},"assigned":{"nodes":[]}}"#.utf8))
+        func old(_ id: String, _ date: Double) -> InboxItem { var one = item(id, date); one.isRead = true; return one }
+        func order() -> [[String]] { [store.inboxGroups.flatMap(\.items).map(\.id), store.readItems.map(\.id)] }
+        store.take([item("1", 10), item("2", 20)], [old("4", 40), item("2", 20), item("1", 10), old("3", 5)], home, asked: .now, size: HomeSize())
+        #expect(order() == [["2", "1"], ["4", "3"]] && !store.inboxHasMore)
+        await store.markAllRead()
+        #expect(order() == [[], ["4", "2", "1", "3"]])
+        // Somebody answers, and the oldest no longer fits in the answer.
+        store.take([item("3", 50)], [item("3", 50), old("4", 40), old("2", 20)], home, asked: .now, size: HomeSize())
+        #expect(order() == [["3"], ["4", "2", "1"]])
+        // Read on the web in the meantime.
+        store.take([], [old("3", 50)], home, asked: .now, size: HomeSize())
+        #expect(order() == [[], ["3", "4", "2", "1"]])
+    }
+    @Test func olderNotificationsComeInPages() async throws {
+        func page(_ first: Int, _ count: Int) -> String {
+            "[" + (first..<first + count).map { #"{"id":"\#($0)","reason":"mention","unread":false,"updated_at":"2026-12-24T10:00:00Z","subject":{"title":"One","url":null,"type":"Issue"},"repository":{"full_name":"a/b"}}"# }.joined(separator: ",") + "]"
+        }
+        let home = try JSONDecoder().decode(API.Home.self, from: Data(#"{"mine":{"nodes":[]},"review":{"nodes":[]},"assigned":{"nodes":[]}}"#.utf8))
+        FakeGitHub.answer = (200, page(0, 50))
+        let latest = try await store.github().notifications(all: 1)
+        store.take([], latest, home, asked: .now, size: HomeSize())
+        #expect(store.readItems.count == 50 && store.inboxHasMore)
+        // One came twice, because something new pushed it to the next page.
+        FakeGitHub.answer = (200, page(49, 20))
+        await store.showOlder()
+        #expect(store.readItems.count == 69 && !store.inboxHasMore && FakeGitHub.sent.last?.line == "GET https://api.github.com/notifications?per_page=50&all=true&page=2")
+        store.take([], latest, home, asked: .now, size: HomeSize())
+        #expect(store.readItems.count == 69 && !store.inboxHasMore)
+        FakeGitHub.answer = (500, "")
+        await store.showOlder(); #expect(store.readItems.count == 69 && store.notice?.passed == false)
+    }
     @Test func aFailedMarkGoesBackToUnread() async throws {
         FakeGitHub.answer = (500, "")
         store.take([item("1", 10)]); store.markRead(store.inbox)

@@ -48,8 +48,13 @@ final class Store {
     private(set) var path: [Route] = []
     var search = ""
     var selected: String?
-    /// Read just now, with the date they had. They stay in the list, dimmed, until you leave the inbox.
+    /// Read here, with the date they had, because GitHub takes a moment to notice.
     private(set) var seen: [String: Date] = [:]
+    /// What you opened while it was unread. It keeps its place in the list until you open something else.
+    private(set) var opened: String?
+    /// How many pages of all notifications came in, and whether there are older ones.
+    private(set) var inboxPages = 1
+    private(set) var inboxHasMore = false
     /// GitHub had more unread than fit in one answer.
     private(set) var inboxIsFull = false
     private var inboxDate = Date.now
@@ -64,6 +69,9 @@ final class Store {
     private(set) var organizations: Set<String> = []
     /// Comments being written, by "owner/name#12".
     var drafts: [String: String] = [:]
+    /// What the graphs of repositories count and how far back they go, the same on every page.
+    var measure = Measure.commits
+    var span = Span.all
     /// Goes up after every change and refresh, so what is on screen asks GitHub again.
     private(set) var edits = 0
     /// Answers already shown once, so going back to something is instant while it refreshes.
@@ -118,7 +126,8 @@ final class Store {
     func failed(_ asker: Asker, _ error: GitHubError) { failures[asker] = (error, (failures[asker]?.count ?? 0) + 1) }
     func answered(_ asker: Asker) { if failures[asker] != nil { failures[asker] = nil } }
 
-    var unread: [InboxItem] { inbox.filter { seen[$0.id] == nil } }
+    func isRead(_ item: InboxItem) -> Bool { item.isRead || seen[item.id] != nil }
+    var unread: [InboxItem] { inbox.filter { !isRead($0) } }
     /// The repositories with the latest pushes, without the pinned ones, which have their place already.
     var recent: [Repo] {
         let others = (order + sharedOrder).compactMap { repos[$0] }.filter { $0.pushed != nil && !isPinned($0.id) }
@@ -153,10 +162,12 @@ final class Store {
         organizations.formSymmetricDifference([owner])
         if !demo { defaults.set(organizations.sorted(), forKey: "organizations") }
     }
-    /// Notifications grouped by repository, the most recently active first.
+    private var foundInInbox: [InboxItem] { inbox.filter { search.isEmpty || "\($0.title) \($0.repo)".localizedCaseInsensitiveContains(search) } }
+    /// Below the unread ones, the latest first.
+    var readItems: [InboxItem] { foundInInbox.filter { isRead($0) && $0.id != opened }.sorted { $0.date > $1.date } }
+    /// Unread notifications grouped by repository, the most recently active first.
     var inboxGroups: [(repo: String, items: [InboxItem])] {
-        let found = inbox.filter { search.isEmpty || "\($0.title) \($0.repo)".localizedCaseInsensitiveContains(search) }
-        return Dictionary(grouping: found, by: \.repo).map { ($0.key, $0.value.sorted { $0.date > $1.date }) }
+        Dictionary(grouping: foundInInbox.filter { !isRead($0) || $0.id == opened }, by: \.repo).map { ($0.key, $0.value.sorted { $0.date > $1.date }) }
             .sorted { $0.items[0].date > $1.items[0].date }
     }
     func isPinned(_ id: String) -> Bool { pinned.contains(id) }
@@ -173,7 +184,7 @@ final class Store {
     func back() { if !path.isEmpty { withAnimation(.smooth(duration: 0.24)) { _ = path.removeLast() } } }
     func show(_ page: Page) {
         withAnimation(.smooth(duration: 0.24)) {
-            if self.page == .inbox, page != .inbox { inbox.removeAll { seen[$0.id] != nil } }
+            opened = nil
             path = []
             self.page = page
             editingPins = false
@@ -181,8 +192,12 @@ final class Store {
         search = ""
     }
     /// Shows an item in the inbox's reader.
-    func read(_ item: InboxItem) {
-        withAnimation(.snappy(duration: 0.24)) { selected = item.id }
+    func read(_ item: InboxItem, passing: Bool = false) {
+        withAnimation(.snappy(duration: 0.24)) {
+            if opened != item.id { opened = isRead(item) ? nil : item.id }
+            selected = item.id
+        }
+        guard passing else { markRead([item]); return }
         // Passing over something with the arrow keys isn't reading it.
         Task {
             try? await Task.sleep(for: .seconds(1))
@@ -190,8 +205,8 @@ final class Store {
         }
     }
     func markRead(_ items: [InboxItem]) {
-        let fresh = items.filter { seen[$0.id] == nil }
-        for item in fresh { seen[item.id] = item.date }
+        let fresh = items.filter { !isRead($0) }
+        withAnimation(.snappy(duration: 0.24)) { for item in fresh { seen[item.id] = item.date } }
         guard !demo, let client else { return }
         Task {
             for item in fresh {
@@ -202,14 +217,28 @@ final class Store {
     }
     func markAllRead() async {
         if let problem = await apply(.markAllRead(inboxDate)) { say(problem, passed: false); return }
-        for item in inbox { seen[item.id] = item.date }
+        withAnimation(.snappy(duration: 0.24)) {
+            opened = nil
+            for item in unread { seen[item.id] = item.date }
+        }
         inboxIsFull = false
     }
+    /// The next fifty notifications further back.
+    func showOlder() async {
+        do {
+            let client = try github(), page = try await client.notifications(all: inboxPages + 1)
+            guard self.client === client else { return }
+            let known = Set(inbox.map(\.id))
+            withAnimation(.smooth) { inbox += page.filter { !known.contains($0.id) } }
+            inboxPages += 1
+            inboxHasMore = page.count == 50
+        } catch { say((error as? GitHubError)?.message ?? "Older notifications couldn't be loaded", passed: false) }
+    }
     func readNext(_ step: Int) {
-        let items = inboxGroups.flatMap(\.items)
+        let items = inboxGroups.flatMap(\.items) + readItems
         guard !items.isEmpty else { return }
         let now = items.firstIndex { $0.id == selected }
-        read(items[min(max((now ?? (step > 0 ? -1 : items.count)) + step, 0), items.count - 1)])
+        read(items[min(max((now ?? (step > 0 ? -1 : items.count)) + step, 0), items.count - 1)], passing: true)
     }
 
     /// One size up (1) or down (-1), or back to normal (0).
@@ -326,7 +355,7 @@ final class Store {
         defaults.set(login, forKey: "account")
     }
     private func forget() {
-        repos = [:]; order = []; sharedOrder = []; pinned = []; inbox = []; waiting = Listing(); mine = Listing(); homeSize = HomeSize(); homeLoaded = HomeSize(); seen = [:]; kept = [:]; drafts = [:]
+        repos = [:]; order = []; sharedOrder = []; pinned = []; inbox = []; opened = nil; inboxPages = 1; inboxHasMore = false; waiting = Listing(); mine = Listing(); homeSize = HomeSize(); homeLoaded = HomeSize(); seen = [:]; kept = [:]; drafts = [:]
         path = []; page = .home; search = ""; selected = nil; notice = nil; editingPins = false; chosenPin = nil; downloads.stopAll()
         listsLoaded = false; reposLoaded = false; account.name = nil; watcher.forget(); alerts.clear()
         if !demo { defaults.removeObject(forKey: "hours"); defaults.removeObject(forKey: "hoursCounted") }
@@ -387,6 +416,16 @@ final class Store {
         let part = try await github().contribution(id, after: known)
         partsAsked[id] = (.now, edits)
         return part
+    }
+    /// Everybody's weeks. In a large repository that is a lot to ask for, so one is good for ten minutes as well.
+    func team(_ id: String) async throws -> Team {
+        let key = "team/\(id)", known = kept[key] as? Team, edits = edits
+        if let known, !known.isCounting, let asked = partsAsked[key], asked.edits == edits, asked.date > .now - 600 { return known }
+        do {
+            let team = try await github().team(id, after: known)
+            partsAsked[key] = (.now, edits)
+            return team
+        } catch let error as GitHubError where error.isRefusal { return Team() }
     }
     /// For the column beside a readme. The People tab starts with the same answers.
     func about(_ id: String) async throws -> About {
@@ -473,24 +512,30 @@ final class Store {
         withAnimation(.smooth) { repos[id] = repo }
     }
     /// The inbox and the lists on Home.
-    func take(_ items: [InboxItem], _ lists: API.Home, asked: Date, size: HomeSize) {
+    func take(_ new: [InboxItem], _ latest: [InboxItem], _ lists: API.Home, asked: Date, size: HomeSize) {
         withAnimation(.smooth) {
             inboxDate = asked
             listsLoaded = true
-            inboxIsFull = items.count == 50
-            take(items)
+            inboxIsFull = new.count == 50
+            if inboxPages == 1 { inboxHasMore = latest.count == 50 }
+            let known = Set(new.map(\.id))
+            take(new + latest.filter { !known.contains($0.id) })
             homeLoaded = size
             mine = API.Home.list(lists.mine)
             waiting = API.Home.list(lists.review, lists.assigned)
         }
     }
-    /// Takes a fresh list of unread items, keeping the ones you just read in place while you're in the inbox.
+    /// Takes the unread and the latest notifications. The ones before them stay, as read.
     func take(_ items: [InboxItem]) {
         // Something you read that has a newer date has news.
         for item in items { if let read = seen[item.id], item.date > read { seen[item.id] = nil } }
         let ids = Set(items.map(\.id))
-        let reading = page == .inbox ? inbox.filter { seen[$0.id] != nil && !ids.contains($0.id) } : []
-        inbox = items.filter { page == .inbox || seen[$0.id] == nil } + reading
+        inbox = items + inbox.filter { !ids.contains($0.id) }.map { item in
+            var older = item
+            // With more unread than fit in one answer, it may still be one of them.
+            if !inboxIsFull { older.isRead = true }
+            return older
+        }
     }
 
     // MARK: News

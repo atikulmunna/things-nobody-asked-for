@@ -210,18 +210,22 @@ enum DemoFeed {
     /// What you did in other people's repositories. The commits agree with the year on Home.
     static func part(_ repo: String, _ now: Date) -> Contribution {
         let own = threads.filter { $0.repo == repo && $0.isPullRequest && $0.author == you }, seed = repo.utf8.reduce(7) { ($0 &* 31 &+ Int($1)) & 0xFFFF }
-        var left = year(now).places.first { $0.repo == repo }?.commits ?? 6 + seed % 40
-        let everyone = left * (3 + seed % 4) + 11
+        let commits = year(now).places.first { $0.repo == repo }?.commits ?? 6 + seed % 40
+        return Contribution(pulls: own.count, merged: own.count { $0.state == .merged }, work: Contribution.Work(weeks: weeks(commits, seed, now), everyone: commits * (3 + seed % 4) + 11))
+    }
+    /// So many commits over the last year, the same every time.
+    static func weeks(_ commits: Int, _ seed: Int, _ now: Date) -> [Contribution.Week] {
+        var left = commits
         // Sunday, like GitHub's weeks.
         let latest = Calendar.current.startOfDay(for: now) + 43_200 - Double(Calendar.current.component(.weekday, from: now) - 1) * 86_400
         var weeks: [Contribution.Week] = []
         for i in 0..<52 {
-            let chance = (seed &+ i &* i &* 13 &+ i &* 57) & 0x3FF, commits = i == 51 ? left : (24...26).contains(i) || chance % 4 == 0 ? 0 : min(left, 1 + chance % 11)
+            let chance = (seed &+ i &* i &* 13 &+ i &* 57) & 0x3FF, commits = i == 51 ? left : (24...26).contains(i) || chance % 4 == 0 ? 0 : min(left, 1 + chance % max(11, commits / 17))
             left -= commits
             weeks.append(Contribution.Week(start: latest - Double(i) * 604_800, commits: commits, added: commits * (18 + chance % 70), removed: commits * (4 + chance % 31)))
             if left == 0 { break }
         }
-        return Contribution(pulls: own.count, merged: own.count { $0.state == .merged }, work: Contribution.Work(weeks: weeks.reversed(), everyone: everyone))
+        return weeks.reversed()
     }
     /// Quiet in the summer and at weekends, and the same every time.
     static func year(_ now: Date) -> Year {
@@ -241,10 +245,10 @@ enum DemoFeed {
     /// Mornings at work, evenings at home.
     static let hours = [9, 3, 1, 0, 0, 2, 11, 28, 64, 97, 121, 104, 38, 59, 92, 88, 71, 49, 22, 31, 57, 74, 52, 24]
     static func inbox(_ now: Date) -> [InboxItem] {
-        func item(_ repo: String, _ number: Int, _ reason: String, ago: Double) -> InboxItem {
+        func item(_ repo: String, _ number: Int, _ reason: String, ago: Double, read: Bool = false) -> InboxItem {
             let found = thread(repo, number)
             return InboxItem(id: "\(repo)#\(number)", isPullRequest: found?.isPullRequest ?? false, title: found?.title ?? "", repo: repo, reason: reason, date: now - ago,
-                             target: .thread(repo, number), isUpToYou: reason == "Review requested" || reason == "Assigned to you")
+                             target: .thread(repo, number), isUpToYou: reason == "Review requested" || reason == "Assigned to you", isRead: read)
         }
         func other(_ repo: String, _ title: String, _ reason: String, ago: Double, _ target: Route) -> InboxItem {
             InboxItem(id: title, isPullRequest: false, title: title, repo: repo, reason: reason, date: now - ago, target: target)
@@ -265,6 +269,15 @@ enum DemoFeed {
             other(atlas, "Atlas 3.4", "You follow this", ago: 90_000, .release(atlas, 34)),
             item("openshore-data/tide-tables", 318, "New reply", ago: 130_000),
             item("robin-halvard/harbor-cam", 32, "New activity on yours", ago: 180_000),
+            item(shop, 1274, "New reply", ago: 190_000, read: true),
+            item(atlas, 424, "You closed or merged this", ago: 215_000, read: true),
+            item(shop, 1273, "New activity on yours", ago: 245_000, read: true),
+            item(ledger, 95, "Mentioned", ago: 288_000, read: true),
+            item(tidepool, 17, "You closed or merged this", ago: 310_000, read: true),
+            item(atlas, 421, "Review requested", ago: 340_000, read: true),
+            item(shop, 1266, "Mentioned", ago: 400_000, read: true),
+            item(ledger, 90, "You closed or merged this", ago: 520_000, read: true),
+            item(tidepool, 16, "New reply", ago: 610_000, read: true),
         ]
     }
 }

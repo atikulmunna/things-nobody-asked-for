@@ -55,6 +55,26 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ClickTests {
         try await click(400, 295, in: window)
         #expect(store.path == [.repo("northwind/atlas-api", .releases), .release("northwind/atlas-api", 34)])
     }
+    @Test func theNumbersAboveTheGraphChooseWhatItShows() async throws {
+        store.open(.repo("northwind/atlas-api", .people))
+        let window = try await window(RepoPage(id: "northwind/atlas-api", tab: .people)); defer { window.close() }
+        try await click(164, 256, in: window)
+        #expect(store.measure == .added && store.span == .all)
+        try await click(830, 242, in: window)
+        #expect(store.measure == .added && store.span == .quarter)
+        // The first person below the graph is the one who added most in that time.
+        let team = try #require(store.samplePage("team/northwind/atlas-api") as? Team)
+        try await click(132, 510, in: window)
+        #expect(store.path.last == .contributor("northwind/atlas-api", team.lines(.quarter, .added)[0].id))
+    }
+    @Test func linksInAReadmeTakeTheClickOnEveryLine() async throws {
+        final class Opened { var links: [String] = [] }
+        let opened = Opened(), text = "See [the branch](https://a.com/1) and [a link that is far too long for one line](https://a.com/2)\n\n| Tool |\n|---|\n| [`one`](https://a.com/3) |"
+        let window = try await window(MarkdownView(source: text, repo: "a/b").frame(width: 260).environment(\.openURL, OpenURLAction { opened.links.append($0.absoluteString); return .handled }))
+        defer { window.close() }
+        for (x, y) in [(50.0, 8.0), (180, 8), (60, 28), (10, 8), (10, 82)] { try await click(x, y, in: window) }
+        #expect(opened.links == ["https://a.com/1", "https://a.com/2", "https://a.com/2", "https://a.com/3"])
+    }
     @Test func clickingAStepShowsOnlyItsLog() async throws {
         let window = try await window(RunPage(repo: "northwind/ledger", id: 344)); defer { window.close() }
         func log() -> String {
@@ -134,14 +154,17 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ClickTests {
     }
     @Test func clickingAnInboxItemStaysInTheApp() async throws {
         store.show(.inbox)
-        let all = store.inbox.count
+        let all = store.inbox.count, new = store.unread.count
         let window = try await window(InboxPage()); defer { window.close() }
         try await click(170, 170, in: window)
-        try await pause(1.2)
-        #expect(store.seen.count == 1 && store.path.isEmpty && store.selected == store.seen.first?.key)
-        // Read items stay while you're here and are gone when you come back.
-        #expect(store.inbox.count == all && store.unread.count == all - 1)
-        store.show(.home); #expect(store.inbox.count == all - 1)
+        let first = try #require(store.selected)
+        #expect(Array(store.seen.keys) == [first] && store.path.isEmpty && store.unread.count == new - 1)
+        // It keeps its place while it's open, and goes to the read ones with the next.
+        #expect(store.inboxGroups.flatMap(\.items).count == new && store.readItems.count == all - new)
+        try await click(170, 230, in: window)
+        #expect(store.selected != first && store.unread.count == new - 2 && store.readItems.contains { $0.id == first })
+        // And both are still there when you come back.
+        store.show(.home); #expect(store.inbox.count == all && store.readItems.count == all - new + 2)
     }
     @Test func theRestOfTheUnreadIsInTheInbox() async throws {
         let more = InboxItem(id: "7", isPullRequest: false, title: "One more", repo: "northwind/ledger", reason: "New reply", date: .now, target: .repo("northwind/ledger"))

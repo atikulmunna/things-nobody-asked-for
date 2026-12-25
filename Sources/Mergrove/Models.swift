@@ -271,6 +271,7 @@ struct InboxItem: Identifiable, Equatable, Sendable {
     let target: Route
     /// Someone waits for you, or something needs fixing.
     var isUpToYou = false
+    var isRead = false
 }
 
 // MARK: - Places in the app
@@ -286,12 +287,14 @@ enum Route: Hashable, Sendable {
     case run(String, Int)
     case commit(String, String)
     case release(String, Int)
+    /// What one person did there.
+    case contributor(String, String)
     /// A file at a branch or commit; "HEAD" is the default branch.
     case file(String, String, ref: String = "HEAD")
 
     /// The same place on the web, for the "Open on GitHub" button.
     var repo: String {
-        switch self { case .repo(let repo, _, _), .thread(let repo, _, _), .run(let repo, _), .commit(let repo, _), .release(let repo, _), .file(let repo, _, _): repo }
+        switch self { case .repo(let repo, _, _), .thread(let repo, _, _), .run(let repo, _), .commit(let repo, _), .release(let repo, _), .contributor(let repo, _), .file(let repo, _, _): repo }
     }
     var web: URL {
         let path = switch self {
@@ -301,6 +304,7 @@ enum Route: Hashable, Sendable {
         case .run(let repo, let id): "\(repo)/actions/runs/\(id)"
         case .commit(let repo, let sha): "\(repo)/commit/\(sha)"
         case .release(let repo, _): "\(repo)/releases"
+        case .contributor(let repo, let login): "\(repo)/commits?author=\(GitHubClient.escape(login))"
         case .file(let repo, let path, let ref): "\(repo)/blob/\(GitHubClient.escape(ref))/\(GitHubClient.escape(path))"
         }
         return URL(string: "https://github.com/\(path)") ?? URL(string: "https://github.com")!
@@ -326,6 +330,9 @@ enum Route: Hashable, Sendable {
         case "releases" where parts.count == 3: self = .repo(repo, .releases)
         case "graphs" where parts.count > 3 && parts[3] == "contributors": self = .repo(repo, .people)
         case "commit" where parts.count > 3: self = .commit(repo, parts[3])
+        case "commits":
+            guard let author = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "author" })?.value?.nonEmpty else { return nil }
+            self = .contributor(repo, author)
         case "actions":
             if parts.count > 4, parts[3] == "runs", let id = Int(parts[4]) { self = .run(repo, id) } else { self = .repo(repo, .runs) }
         case "blob" where parts.count > 4: self = .file(repo, parts[4...].joined(separator: "/"), ref: parts[3])

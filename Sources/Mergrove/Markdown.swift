@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Turns GitHub-flavoured Markdown into native views. Foundation does the parsing; this groups its output into blocks.
 enum Markdown {
-    struct Item: Identifiable { let id: Int; let block: Block; let quoted: Bool }
+    struct Item: Identifiable { let id: Int; let block: Block; let quoted: Bool; var centered = false }
     /// Words and pictures, one below the other.
     typealias Cell = [Piece]
     enum Piece { case text(AttributedString), image(URL, alt: String, size: CGSize, link: URL?) }
@@ -12,7 +12,8 @@ enum Markdown {
         case item(depth: Int, marker: String, AttributedString)
         case code(String, language: String?)
         case diagram(String)
-        case table([[Cell]])
+        /// Without titles the first row is one like the others.
+        case table([[Cell]], titled: Bool, centered: Set<Int>)
         case image(URL, alt: String, size: CGSize, link: URL?)
         case rule
     }
@@ -33,16 +34,23 @@ enum Markdown {
         guard let parsed = try? AttributedString(markdown: source, options: .init(allowsExtendedAttributes: true, interpretedSyntax: .full)) else {
             return [Item(id: 0, block: .text(AttributedString(source)), quoted: false)]
         }
-        var items: [Item] = [], marked = Set<Int>(), rows: [[AttributedString]] = [], tableID: Int?, tableQuoted = false
-        func add(_ block: Block, _ quoted: Bool) { items.append(Item(id: items.count, block: block, quoted: quoted)) }
-        func endTable() { if !rows.isEmpty { add(.table(rows.map { $0.map { cell($0, repo, folder, ref) } }), tableQuoted) }; rows = []; tableID = nil }
+        var items: [Item] = [], marked = Set<Int>(), rows: [[AttributedString]] = [], tableID: Int?, tableQuoted = false, middle = Set<Int>(), centered = false
+        func add(_ block: Block, _ quoted: Bool) { items.append(Item(id: items.count, block: block, quoted: quoted, centered: centered)) }
+        func endTable() {
+            if !rows.isEmpty {
+                centered = !rows[0].isEmpty && takeMark(&rows[0][0])
+                let cells = rows.map { $0.map { cell($0, repo, folder, ref) } }, titled = cells[0].contains { !$0.isEmpty }
+                if titled || cells.count > 1 { add(.table(titled ? cells : Array(cells.dropFirst()), titled: titled, centered: middle), tableQuoted) }
+            }
+            rows = []; tableID = nil
+        }
 
         for (intent, range) in parsed.runs[\.presentationIntent] {
             let parts = intent?.components ?? []
             var text = AttributedString(parsed[range])
             text.presentationIntent = nil
             var quoted = false, depth = 0, marker: String?, heading: Int?, code = false, language: String?, mermaid = false, rule = false
-            var table: Int?, row = 0, column = 0
+            var table: Int?, aligned = Set<Int>(), row = 0, column = 0
             for part in parts {
                 switch part.kind {
                 case .blockQuote: quoted = true
@@ -56,20 +64,21 @@ enum Markdown {
                         marker = marked.insert(part.identity).inserted ? (numbered ? "\(ordinal)." : "•") : ""
                     }
                 case .orderedList, .unorderedList: depth += 1
-                case .table: table = part.identity
+                case .table(let columns): table = part.identity; aligned = Set(columns.indices.filter { columns[$0].alignment == .center })
                 case .tableRow(let index): row = index
                 case .tableCell(let index): column = index
                 default: break
                 }
             }
             if let table {
-                if table != tableID { endTable(); tableID = table; tableQuoted = quoted }
+                if table != tableID { endTable(); tableID = table; tableQuoted = quoted; middle = aligned }
                 while rows.count <= row { rows.append([]) }
                 while rows[row].count <= column { rows[row].append(AttributedString()) }
                 rows[row][column].append(text)
                 continue
             }
             endTable()
+            centered = takeMark(&text)
             if rule { add(.rule, quoted); continue }
             if code {
                 let text = String(text.characters).trimmingCharacters(in: .newlines)
@@ -97,6 +106,12 @@ enum Markdown {
         return items
     }
 
+    /// Whether `center` marked this, and the text without the marks.
+    private static func takeMark(_ text: inout AttributedString) -> Bool {
+        var found = false
+        for mark in ["\u{E005} ", "\u{E005}"] { while let range = text.range(of: mark) { text.removeSubrange(range); found = true } }
+        return found
+    }
     private static func cell(_ text: AttributedString, _ repo: String, _ folder: String, _ ref: String) -> Cell {
         var pieces: Cell = [], words = AttributedString()
         func endWords() {
@@ -199,26 +214,109 @@ enum Markdown {
         return lines.joined(separator: "\n")
     }
 
+    /// Lines inside HTML are often indented. Once their tags are gone they would look like code, so they move to the start.
+    /// As in Markdown, HTML begins with a tag at the start of a line and ends at an empty one.
+    private static func unindent(_ text: String) -> String {
+        guard text.contains("<") else { return text }
+        var inside = false
+        return text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+            let words = line.drop { $0 == " " || $0 == "\t" }, indent = line.prefix(line.count - words.count).reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+            if words.isEmpty { inside = false } else if indent < 4, words.prefixMatch(of: /<\/?[a-zA-Z]/) != nil { inside = true }
+            return String(inside && indent >= 4 && words.prefixMatch(of: /(?:[-*+]|\d+[.)])\s/) == nil ? words : line)
+        }.joined(separator: "\n")
+    }
+
+    /// Puts marks around what a page wants in the middle. One that never ends doesn't count.
+    private static func markCentered(_ text: String) -> String {
+        guard text.contains(/center/.ignoresCase()) else { return text }
+        var open: [(name: String, start: String.Index, centered: Bool)] = [], marks: [(place: String.Index, mark: String)] = []
+        for tag in text.matches(of: /<(\/?)(p|div|center|table|h[1-6])(\s[^>]*)?>/.ignoresCase()) {
+            let name = tag.output.2.lowercased()
+            if tag.output.1.isEmpty {
+                open.append((name, tag.range.lowerBound, name == "center" || tag.output.3?.contains(/(?:\salign\s*=\s*["']?|text-align\s*:\s*)center/.ignoresCase()) == true))
+            } else if let i = open.lastIndex(where: { $0.name == name }) {
+                // What is still open inside ends here too.
+                for part in open[i...] where part.centered { marks += [(part.start, "\u{E003}"), (tag.range.lowerBound, "\u{E004}")] }
+                open.removeSubrange(i...)
+            }
+        }
+        var out = "", last = text.startIndex
+        for (place, mark) in marks.sorted(by: { $0.place < $1.place }) { out += text[last..<place] + mark; last = place }
+        return out + text[last...]
+    }
+    /// Hands the marks on to every line between them, because the parser only keeps what is part of the words.
+    private static func center(_ text: String) -> String {
+        guard text.contains("\u{E003}") else { return text }
+        var depth = 0, inTable = false
+        return text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+            let opened = line.count { $0 == "\u{E003}" }, closed = line.count { $0 == "\u{E004}" }, plain = line.filter { $0 != "\u{E003}" && $0 != "\u{E004}" }
+            let centered = depth + opened > 0, words = plain.drop { $0 == " " }, starts = !inTable
+            depth = max(0, depth + opened - closed); inTable = words.hasPrefix("|")
+            guard centered, !words.isEmpty else { return plain }
+            if inTable { return starts ? "|\u{E005} " + words.dropFirst() : plain }
+            if let title = words.prefixMatch(of: /#{1,6}\s+/) { return title.output + "\u{E005} " + words[title.range.upperBound...] }
+            // Lists, quotes, lines and code stay as they are.
+            return plain.hasPrefix("    ") || words.prefixMatch(of: /(?:[-*+>]|\d+[.)])\s/) != nil || words.wholeMatch(of: /[-*_=\s]+/) != nil ? plain : "\u{E005} " + words
+        }.joined(separator: "\n")
+    }
+
+    /// An HTML table as one in Markdown. That needs titles, so a table without any gets empty ones, which `blocks` drops again.
+    private static func pipes(_ table: Substring, _ spans: inout [String]) -> String {
+        var rows: [[String]] = [], titled = false
+        for row in table.matches(of: /<tr(?:\s[^>]*)?>([\s\S]*?)(?=<tr[\s>]|<\/tr\s*>|$)/.ignoresCase()) {
+            var cells: [String] = []
+            for cell in row.output.1.matches(of: /<t([dh])(\s[^>]*)?>([\s\S]*?)(?=<t[dh][\s>]|<\/t[dh]\s*>|$)/.ignoresCase()) {
+                if rows.isEmpty, cell.output.1.lowercased() == "h" { titled = true }
+                let text = cell.output.3.replacing(/<(?:\/?br|\/p|\/div|\/li|\/ul|\/ol|hr)\s*\/?>/.ignoresCase(), with: "\n\n").replacing(/<li(?:\s[^>]*)?>/.ignoresCase(), with: "\n• ")
+                    .replacing(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/.ignoresCase()) { "\n\n<b>\($0.output.1.trimmingCharacters(in: .whitespacesAndNewlines))</b>\n\n" }
+                let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+                    let words = line.trimmingCharacters(in: .whitespaces)
+                    if words.isEmpty { return "\u{E002}" }
+                    if let title = words.wholeMatch(of: /#{1,6}\s+(.+)/) { return "\u{E002} **\(title.output.1)** \u{E002}" }
+                    if let item = words.wholeMatch(of: /[-*+]\s+(.+)/) { return "\u{E002} • \(item.output.1)" }
+                    return words.hasPrefix("•") ? "\u{E002} \(words)" : words
+                }
+                for span in cell.output.3.matches(of: /\x{E000}(\d+)\x{E001}/) { if let i = Int(span.output.1) { spans[i] = spans[i].replacing(/\\?\|/, with: "\\|") } }
+                cells.append(lines.joined(separator: " ").replacing(/(?:\s*\x{E002}\s*)+/, with: " \u{E002} ").replacing(/\\?\|/, with: "\\|"))
+                let span = cell.output.2?.firstMatch(of: /colspan\s*=\s*["']?(\d+)/.ignoresCase()).flatMap { Int($0.output.1) } ?? 1
+                cells += Array(repeating: "", count: max(0, min(span, 20) - 1))
+            }
+            if !cells.isEmpty { rows.append(cells) }
+        }
+        guard let columns = rows.map(\.count).max() else { return "" }
+        if !titled { rows.insert([], at: 0) }
+        var lines = rows.map { "| " + ($0 + Array(repeating: "", count: columns - $0.count)).joined(separator: " | ") + " |" }
+        lines.insert("|" + String(repeating: "---|", count: columns), at: 1)
+        return "\n\n\(lines.joined(separator: "\n"))\n\n"
+    }
+
     private static func clean(_ prose: String, breaks: Bool) -> String {
         var text = prose, spans: [String] = []
         text = text.replacing(/`[^`\n]+`/) { spans.append(String($0.output)); return "\u{E000}\(spans.count - 1)\u{E001}" }
-        text = breakCells(text.replacing(/<!--[\s\S]*?-->/, with: ""))
+        text = markCentered(unindent(breakCells(text.replacing(/<!--[\s\S]*?-->/, with: ""))))
         text = text.replacing(/<img\s[^>]*>/.ignoresCase()) { match in
             let tag = match.output
             guard let source = tag.firstMatch(of: /src\s*=\s*["']([^"']+)["']/.ignoresCase())?.output.1 else { return "" }
             // Sizes in percent say nothing here, so only plain numbers count.
             func number(_ found: Substring?) -> Int { found.flatMap { Int($0) }.map { min($0, 4000) } ?? 0 }
-            let width = number(tag.firstMatch(of: /\swidth\s*=\s*["']?(\d+)(?:px)?["'\s\/>]/.ignoresCase())?.output.1)
-            let height = number(tag.firstMatch(of: /\sheight\s*=\s*["']?(\d+)(?:px)?["'\s\/>]/.ignoresCase())?.output.1)
+            let width = number(tag.firstMatch(of: /\swidth\s*=\s*["']?(\d+)(?:px)?;?["'\s\/>]/.ignoresCase())?.output.1)
+            let height = number(tag.firstMatch(of: /\sheight\s*=\s*["']?(\d+)(?:px)?;?["'\s\/>]/.ignoresCase())?.output.1)
             let size = width + height == 0 || source.contains("#") ? "" : "#mergrove=\(width)x\(height)"
             return "![\(tag.firstMatch(of: /alt\s*=\s*["']([^"']*)["']/.ignoresCase())?.output.1 ?? "Image")](\(source)\(size))"
         }
         text = text.replacing(/<a\s[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/.ignoresCase()) { match in
+            let inside = match.output.2, pictures = inside.matches(of: /!\[[^\]]*\]\([^()\s]+\)/).map { String($0.output) }.joined(separator: " ")
+            let words = inside.replacing(/!\[[^\]]*\]\([^()\s]+\)|<br\s*\/?>|\x{E002}/.ignoresCase(), with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
             // Rows of buttons lose their boxes here, so the space between them does the separating.
-            "[\(match.output.2.trimmingCharacters(in: .whitespacesAndNewlines))](\(match.output.1))" + (match.output.2.contains("![") ? "\u{2003}" : "")
+            let shown = pictures.isEmpty ? "" : "[\(pictures)](\(match.output.1))\u{2003}"
+            // Only a link around nothing but pictures can keep them, so words below a picture get their own.
+            guard words.contains(/[^<>\s]/), !words.replacing(/<[^>]*>/, with: "").allSatisfy(\.isWhitespace) else { return shown }
+            return shown + (shown.isEmpty ? "" : "<br>") + "[\(shown.isEmpty ? inside.trimmingCharacters(in: .whitespacesAndNewlines) : words)](\(match.output.1))"
         }
+        text = breakCells(text).replacing(/<table(?:\s[^>]*)?>((?:(?!<table[\s>])[\s\S])*?)<\/table\s*>/.ignoresCase()) { pipes($0.output.1, &spans) }
         text = text.replacing(/<h([1-6])[^>]*>([\s\S]*?)<\/h[1-6]>/.ignoresCase()) {
-            "\n\n\(String(repeating: "#", count: Int($0.output.1) ?? 1)) \($0.output.2.trimmingCharacters(in: .whitespacesAndNewlines))\n\n"
+            // In Markdown a title is one line.
+            "\n\n\(String(repeating: "#", count: Int($0.output.1) ?? 1)) \($0.output.2.replacing(/\s*(?:<br\s*\/?>|\n)\s*/.ignoresCase(), with: " ").trimmingCharacters(in: .whitespacesAndNewlines))\n\n"
         }
         text = text.replacing(/<summary[^>]*>([\s\S]*?)<\/summary>/.ignoresCase()) { "\n\n**\($0.output.1.trimmingCharacters(in: .whitespacesAndNewlines))**\n\n" }
         text = text.replacing(/<br\s*\/?>/.ignoresCase(), with: "  \n")
@@ -235,6 +333,7 @@ enum Markdown {
                 return "](\(found.output.1)\(size),\(link)"
             }
         }
+        text = center(text)
         if breaks { text = text.replacing(/([^\n])\n(?=[^\n])/) { "\($0.output.1)  \n" } }
         return text.replacing(/\x{E000}(\d+)\x{E001}/) { spans[Int($0.output.1) ?? 0] }
     }
@@ -261,6 +360,7 @@ struct MarkdownView: View {
                 HStack(alignment: .top, spacing: 12) {
                     if item.quoted { Capsule().fill(Palette.line).frame(width: 3) }
                     view(item.block, first: item.id == items.first?.id).opacity(item.quoted ? 0.75 : 1)
+                        .multilineTextAlignment(item.centered ? .center : .leading).frame(maxWidth: item.centered ? .infinity : nil)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
@@ -272,9 +372,9 @@ struct MarkdownView: View {
 
     @ViewBuilder private func view(_ block: Markdown.Block, first: Bool) -> some View {
         switch block {
-        case .text(let text): Text(text)
+        case .text(let text): LinkedText(text: text)
         case .heading(let level, let text):
-            Text(text).font(.system(size: level == 1 ? 19 : level == 2 ? 16.5 : 14.5, weight: .medium)).foregroundStyle(Palette.mist)
+            LinkedText(text: text).font(.system(size: level == 1 ? 19 : level == 2 ? 16.5 : 14.5, weight: .medium)).foregroundStyle(Palette.mist)
                 .padding(.top, first ? 0 : level < 3 ? 12 : 6)
         case .item(let depth, let marker, let text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -284,33 +384,89 @@ struct MarkdownView: View {
                     else { Text(marker).monospacedDigit() }
                 }
                 .foregroundStyle(Palette.lichen).frame(minWidth: 16, alignment: .trailing)
-                Text(text)
+                LinkedText(text: text)
             }
             .padding(.leading, CGFloat(depth - 1) * 22).padding(.vertical, -3)
         case .code(let code, let language): CodeBlock(text: code, language: language)
         case .diagram(let source): DiagramView(source: source)
-        case .table(let rows):
-            TableView(rows: rows, repo: repo, ref: ref)
+        case .table(let rows, let titled, let centered): TableView(rows: rows, titled: titled, centered: centered, repo: repo, ref: ref)
         case .image(let url, let alt, let size, let link): RemoteImage(url: url, alt: alt, repo: repo, ref: ref, size: size, link: link)
         case .rule: Rectangle().fill(Palette.line).frame(height: 1).padding(.vertical, 6)
         }
     }
 }
 
+/// Words you can select keep the typing cursor everywhere, even over a link. So each link gets an area on top of it with
+/// the hand, which also takes the click.
+struct LinkedText: View {
+    let text: AttributedString
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if text.runs.contains(where: { $0.link != nil }) {
+            Text(text).overlayPreferenceValue(Text.LayoutKey.self) { layouts in
+                GeometryReader { page in
+                    if let layout = layouts.first {
+                        let origin = page[layout.origin], areas = Self.areas(text, layout.layout)
+                        ForEach(areas.indices, id: \.self) { i in
+                            Button { openURL(areas[i].link) } label: { Color.clear.contentShape(.rect) }.buttonStyle(.plain)
+                                .contextMenu { Button("Copy Link") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(areas[i].link.absoluteString, forType: .string) } }
+                                .pointerStyle(.link).help(areas[i].link.absoluteString)
+                                .frame(width: areas[i].place.width, height: areas[i].place.height)
+                                .offset(x: origin.x + areas[i].place.minX, y: origin.y + areas[i].place.minY)
+                        }
+                    }
+                }
+                // The words themselves already say that they are links.
+                .accessibilityHidden(true)
+            }
+        } else { Text(text) }
+    }
+
+    /// One area for each line that a link is on.
+    private static func areas(_ text: AttributedString, _ layout: Text.Layout) -> [(link: URL, place: CGRect)] {
+        var links: [(range: Range<Int>, link: URL)] = [], length = 0
+        for run in text.runs {
+            let end = length + text[run.range].utf16.count
+            if let link = run.link { links.append((length..<end, link)) }
+            length = end
+        }
+        guard let start = layout.flatMap({ $0.flatMap(\.characterIndices) }).min() else { return [] }
+        return layout.flatMap { line in
+            var found: [(link: URL, place: CGRect)] = []
+            for run in line {
+                for glyph in run {
+                    guard let index = glyph.characterIndices.first, let link = links.first(where: { $0.range.contains(start.distance(to: index)) })?.link else { continue }
+                    let place = glyph.typographicBounds.rect
+                    if let last = found.last, last.link == link, abs(last.place.maxX - place.minX) < 1 { found[found.count - 1].place = last.place.union(place) }
+                    else { found.append((link, place)) }
+                }
+            }
+            return found
+        }
+    }
+}
+
 /// A table as wide as its words need. Long cells wrap; one with too many columns scrolls sideways.
 private struct TableView: View {
-    let rows: [[Markdown.Cell]]
+    let rows: [[Markdown.Cell]], titled: Bool, centered: Set<Int>
     let repo: String, ref: String
     @State private var width: CGFloat = 640
 
+    /// Pictures side by side share the width. Beside words they stay small.
+    private func pictures(_ columns: Int) -> CGSize {
+        let everywhere = columns > 0 && (0..<columns).allSatisfy { c in rows.contains { $0.count > c && $0[c].contains { if case .image = $0 { true } else { false } } } }
+        return everywhere ? CGSize(width: max(90, ((width - 24 * CGFloat(columns - 1)) / CGFloat(columns)).rounded(.down)), height: 600) : CGSize(width: 240, height: 240)
+    }
+
     var body: some View {
-        let columns = rows.map(\.count).max() ?? 0
+        let columns = rows.map(\.count).max() ?? 0, room = pictures(columns)
         ScrollView(.horizontal) {
-            TableLayout(columns: columns, width: width) {
+            TableLayout(columns: columns, width: width, titled: titled, centered: centered) {
                 Line()
                 ForEach(rows.indices, id: \.self) { r in
                     ForEach(0..<columns, id: \.self) { c in
-                        cell(c < rows[r].count ? rows[r][c] : []).fontWeight(r == 0 ? .medium : .regular)
+                        cell(c < rows[r].count ? rows[r][c] : [], room, centered.contains(c)).fontWeight(titled && r == 0 ? .medium : .regular)
                     }
                 }
             }
@@ -319,15 +475,15 @@ private struct TableView: View {
         .scrollIndicators(.never)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
-    @ViewBuilder private func cell(_ pieces: Markdown.Cell) -> some View {
-        if pieces.count == 1, case .text(let text) = pieces[0] { Text(text) }
+    @ViewBuilder private func cell(_ pieces: Markdown.Cell, _ room: CGSize, _ centered: Bool) -> some View {
+        if pieces.count == 1, case .text(let text) = pieces[0] { LinkedText(text: text).multilineTextAlignment(centered ? .center : .leading) }
         else if pieces.isEmpty { Text("") }
         else {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: centered ? .center : .leading, spacing: 6) {
                 ForEach(pieces.indices, id: \.self) { i in
                     switch pieces[i] {
-                    case .text(let text): Text(text)
-                    case .image(let url, let alt, let size, let link): RemoteImage(url: url, alt: alt, repo: repo, ref: ref, size: size, link: link, inCell: true)
+                    case .text(let text): LinkedText(text: text).multilineTextAlignment(centered ? .center : .leading)
+                    case .image(let url, let alt, let size, let link): RemoteImage(url: url, alt: alt, repo: repo, ref: ref, size: size, link: link, room: room)
                     }
                 }
             }
@@ -338,6 +494,8 @@ private struct TableView: View {
 /// Rows and columns that measure every cell at the width it really gets. The first view is the line below the titles.
 struct TableLayout: Layout {
     let columns: Int, width: CGFloat
+    var titled = true
+    var centered = Set<Int>()
     private let gap = CGSize(width: 24, height: 10)
 
     /// Narrow columns get what they want and the wide ones share the rest, but none gets too narrow to read.
@@ -363,19 +521,21 @@ struct TableLayout: Layout {
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let (widths, heights) = measure(subviews)
-        return CGSize(width: widths.reduce(0, +) + gap.width * CGFloat(max(0, widths.count - 1)), height: heights.reduce(0, +) + gap.height * CGFloat(heights.count) - 3)
+        return CGSize(width: widths.reduce(0, +) + gap.width * CGFloat(max(0, widths.count - 1)), height: heights.reduce(0, +) + gap.height * CGFloat(heights.count) - (titled ? 3 : gap.height))
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let (widths, heights) = measure(subviews)
         var y = bounds.minY, cell = subviews.startIndex + 1
+        if !titled { subviews[subviews.startIndex].place(at: bounds.origin, proposal: .zero) }
         for (r, height) in heights.enumerated() {
             var x = bounds.minX
-            for width in widths {
-                subviews[cell].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: width, height: height))
+            for (c, width) in widths.enumerated() {
+                let middle = centered.contains(c)
+                subviews[cell].place(at: CGPoint(x: middle ? x + width / 2 : x, y: y), anchor: middle ? .top : .topLeading, proposal: ProposedViewSize(width: width, height: height))
                 x += width + gap.width; cell += 1
             }
             y += height + gap.height
-            if r == 0 { subviews[subviews.startIndex].place(at: CGPoint(x: bounds.minX, y: y - 3), proposal: ProposedViewSize(width: bounds.width, height: 1)); y += gap.height - 3 }
+            if titled, r == 0 { subviews[subviews.startIndex].place(at: CGPoint(x: bounds.minX, y: y - 3), proposal: ProposedViewSize(width: bounds.width, height: 1)); y += gap.height - 3 }
         }
     }
 }
@@ -391,8 +551,8 @@ struct RemoteImage: View {
     var size = CGSize.zero
     /// Where a click on it goes, such as a download button's file.
     var link: URL?
-    /// A table measures its cells, so a picture in one has a fixed size.
-    var inCell = false
+    /// The most it may take in a table's cell. The table measures those, so a picture in one has a fixed size.
+    var room: CGSize?
     @State private var image: NSImage?
     @State private var allowed = false
     @State private var failed = false
@@ -431,7 +591,8 @@ struct RemoteImage: View {
         .clipShape(.rect(cornerRadius: 8)).accessibilityLabel(alt)
     }
 
-    private var limit: CGSize { inCell ? CGSize(width: 240, height: 240) : CGSize(width: 740, height: size == .zero ? 460 : 900) }
+    private var inCell: Bool { room != nil }
+    private var limit: CGSize { room ?? CGSize(width: 740, height: size == .zero ? 460 : 900) }
     /// The size asked for or the picture's own, in its own proportions and never larger than the limit.
     private func shown(_ own: CGSize) -> CGSize {
         guard own.width > 0, own.height > 0 else { return .zero }

@@ -80,6 +80,11 @@ extension GitHubClient {
         list.hasMore = next != nil
         return list
     }
+    /// Fifty notifications: the unread ones, or a page of all of them.
+    nonisolated func notifications(all page: Int? = nil) async throws -> [InboxItem] {
+        let threads: [API.Thread] = try await get("notifications?per_page=50" + (page.map { "&all=true&page=\($0)" } ?? ""))
+        return threads.map(\.model)
+    }
     nonisolated func runs(_ repo: String, count: Int = 0) async throws -> Listing<Run> {
         var list = Listing<Run>(), page = 1
         repeat {

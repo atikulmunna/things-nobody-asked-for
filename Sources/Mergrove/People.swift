@@ -67,26 +67,13 @@ extension GitHubClient {
     }
 }
 
-private struct PersonLine: View {
+struct PersonLine: View {
     let person: Person?, detail: String?
     var body: some View {
         Avatar(person: person, size: 26)
         Text(person?.login ?? "Someone by email").foregroundStyle(Palette.mist).lineLimit(1)
         if let detail { Text(detail).font(.small).foregroundStyle(Palette.lichen).lineLimit(1) }
         Spacer(minLength: 12)
-    }
-}
-
-struct ContributorRow: View {
-    @Environment(\.openURL) private var openURL
-    let contributor: Contributor, most: Int
-    var body: some View {
-        Row(height: 44) { if let page = contributor.person.page { openURL(page) } } content: {
-            PersonLine(person: contributor.person, detail: nil)
-            Capsule().fill(Palette.blue).frame(width: max(3, 150 * Double(contributor.commits) / Double(max(most, 1))), height: 3).frame(width: 150, alignment: .leading).accessibilityHidden(true)
-            Text("\(contributor.commits.formatted()) commit\(contributor.commits == 1 ? "" : "s")").font(.small).foregroundStyle(Palette.lichen).monospacedDigit().frame(width: 104, alignment: .trailing)
-        }
-        .help("Show \(contributor.id) on GitHub")
     }
 }
 

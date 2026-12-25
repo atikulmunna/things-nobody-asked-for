@@ -205,11 +205,12 @@ final class Watcher {
             failed = await !attempt(.inbox) {
                 guard let client = self.store.client else { return }
                 let asked = Date.now, size = self.store.homeSize
-                async let threads: [API.Thread] = client.get("notifications?per_page=50")
+                async let unread = client.notifications()
+                async let all = client.notifications(all: 1)
                 async let home: API.Home = client.query(API.home, ["mine": size.mine, "waiting": size.waiting])
-                let (items, lists) = try await (threads.map(\.model), home)
+                let (new, latest, lists) = try await (unread, all, home)
                 guard self.store.client === client else { return }
-                self.store.take(items, lists, asked: asked, size: size)
+                self.store.take(new, latest, lists, asked: asked, size: size)
             }
         }
     }

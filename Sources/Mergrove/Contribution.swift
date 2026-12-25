@@ -18,7 +18,8 @@ struct Contribution: Equatable, Sendable {
         var added: Int { weeks.reduce(0) { $0 + $1.added } }
         var removed: Int { weeks.reduce(0) { $0 + $1.removed } }
         /// "40%", and "under 1%" instead of nothing at all.
-        var share: String { commits * 100 < everyone ? "under 1%" : "\(Int((Double(commits) / Double(max(everyone, 1)) * 100).rounded()))%" }
+        var share: String { Self.share(commits, of: everyone) }
+        static func share(_ part: Int, of all: Int) -> String { part * 100 < all ? "under 1%" : "\(Int((Double(part) / Double(max(all, 1)) * 100).rounded()))%" }
 
         /// No more than fit side by side: a long time is put together from several weeks each. A short one starts further back, so that its bars don't look lost.
         func columns(_ most: Int = 52, least: Int = 26) -> [Week] {
@@ -225,7 +226,7 @@ struct ContributionView: View {
         return "\(when): \(short ? "" : "\(week.commits.formatted()) \(week.commits == 1 ? "commit" : "commits"), ")+\(week.added.formatted()) −\(week.removed.formatted())"
     }
     /// The year only where it isn't this one.
-    private static func day(_ date: Date) -> String {
+    static func day(_ date: Date) -> String {
         let day = Date.FormatStyle.dateTime.day().month(.abbreviated)
         return date.formatted(Calendar.current.isDate(date, equalTo: .now, toGranularity: .year) ? day : day.year())
     }

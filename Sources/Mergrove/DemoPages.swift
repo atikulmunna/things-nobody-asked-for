@@ -29,6 +29,8 @@ enum DemoPages {
         case "release": return Int(rest).flatMap { DemoPeople.page(repo, $0, now) }
         case "releases": return listing(DemoPeople.releases.filter { $0.repo == repo }.map { DemoPeople.summary($0, now) })
         case "contributors": return listing(DemoPeople.contributors(repo, now))
+        case "team": return DemoPeople.team(repo, now)
+        case "commits": return DemoFeed.threads.filter { $0.repo == repo && $0.author == rest && changes["\(repo)#\($0.number)"] != nil }.flatMap { commits($0, now) }.sorted { $0.date > $1.date }
         case "access": return DemoPeople.access(repo, now)
         case "about": return DemoPeople.about(repo, now)
         case "place": return (ref: place[0], path: path)
