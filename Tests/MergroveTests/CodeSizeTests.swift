@@ -15,8 +15,7 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct CodeSizeTests {
     }
     func show(_ view: some View, width: Double = 900) async throws -> NSWindow {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: width, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = HiddenWindow(width, 560)
         window.contentView = NSHostingView(rootView: Sized(store: store) { view }.frame(width: width, height: 560))
         window.orderBack(nil)
         try await pause(0.6)

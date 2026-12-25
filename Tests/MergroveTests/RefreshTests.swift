@@ -16,8 +16,7 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct RefreshTests {
 
     func show(_ view: some View) -> NSWindow {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 900, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = HiddenWindow(900, 560)
         window.contentView = NSHostingView(rootView: view.environment(store).frame(width: 900, height: 560))
         window.orderBack(nil)
         return window

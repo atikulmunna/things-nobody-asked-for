@@ -25,8 +25,8 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct BranchTests {
     func rowClicked(_ y: Double) async throws -> (name: String, isMain: Bool)? {
         _ = NSApplication.shared
         var chosen: (String, Bool)?
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false; defer { window.close() }
+        let window = HiddenWindow(400, 400)
+        defer { window.close() }
         window.contentView = NSHostingView(rootView: BranchList(repo: "a/b", current: "main") { chosen = ($0, $1) }.environment(store).frame(width: 400, height: 400, alignment: .topLeading))
         window.orderBack(nil)
         try await Task.sleep(for: .seconds(0.8))

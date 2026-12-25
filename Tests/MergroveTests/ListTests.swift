@@ -23,8 +23,7 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ListTests {
     func until(_ done: () -> Bool) async throws { for _ in 0..<50 where !done() { try await Task.sleep(for: .seconds(0.1)) }; #expect(done()) }
     func show(_ view: some View, height: Double = 560) -> NSWindow {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 900, height: height), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = HiddenWindow(900, height)
         window.contentView = NSHostingView(rootView: view.environment(store).frame(width: 900, height: height))
         window.orderBack(nil)
         return window

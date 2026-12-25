@@ -71,8 +71,7 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ChangeTests {
     }
     func show(_ view: some View) async throws -> NSWindow {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 700, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = HiddenWindow(700, 200)
         window.contentView = NSHostingView(rootView: view.environment(store).frame(width: 700, height: 200))
         window.orderBack(nil)
         try await Task.sleep(for: .seconds(0.4))
@@ -114,8 +113,8 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ChangeTests {
     @Test func closingScrollsToTheLineAboutIt() async throws {
         FakeGitHub.answer = (200, answer(closed: false))
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 800, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false; defer { window.close() }
+        let window = HiddenWindow(800, 500)
+        defer { window.close() }
         window.contentView = NSHostingView(rootView: ThreadPage(repo: "a/b", number: 12).environment(store).frame(width: 800, height: 500))
         window.orderBack(nil)
         try await Task.sleep(for: .seconds(0.8))

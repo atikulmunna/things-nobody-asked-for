@@ -6,14 +6,31 @@ import Testing
 /// Tests that open windows or share the stand-in for GitHub take turns.
 @Suite(.serialized) enum OneAtATime {}
 
+/// A window for tests that stays out of the way of whoever is working on that Mac: off every screen, never in front,
+/// and see-through in case macOS moves it back, which it does with every titled window when it's made.
+final class HiddenWindow: NSWindow {
+    convenience init(_ width: Double, _ height: Double) {
+        self.init(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: true)
+        isReleasedWhenClosed = false
+        Self.hide(self); setFrameOrigin(NSPoint(x: -20000, y: 0))
+    }
+    static func hide(_ window: NSWindow) { window.alphaValue = 0; window.ignoresMouseEvents = true; window.animationBehavior = .none }
+    override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
+    override func orderFront(_ sender: Any?) { orderBack(sender) }
+    override func makeKeyAndOrderFront(_ sender: Any?) { orderBack(sender) }
+    override func beginSheet(_ sheet: NSWindow, completionHandler: ((NSApplication.ModalResponse) -> Void)? = nil) {
+        Self.hide(sheet); super.beginSheet(sheet, completionHandler: completionHandler)
+    }
+    override func addChildWindow(_ child: NSWindow, ordered place: NSWindow.OrderingMode) { Self.hide(child); super.addChildWindow(child, ordered: place) }
+}
+
 /// Drives the real views with mouse events, in a window that is never shown.
 extension OneAtATime { @MainActor @Suite(.serialized) struct ClickTests {
     let store = Store(environment: ["MERGROVE_DEMO": "1"])
 
     func window(_ view: some View) async throws -> NSWindow {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: 0, width: 1100, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = HiddenWindow(1100, 700)
         window.contentView = NSHostingView(rootView: view.environment(store).frame(width: 1100, height: 700, alignment: .topLeading))
         window.orderBack(nil)
         try await pause(0.5)
@@ -40,6 +57,13 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ClickTests {
         send(.leftMouseUp, b.0, b.1, to: window); try await pause(0.4)
     }
 
+    @Test func testWindowsStayOffTheScreen() async throws {
+        let window = try await window(HomePage()); defer { window.close() }
+        func isSeen() -> Bool { NSScreen.screens.contains { $0.frame.intersects(window.frame) } }
+        #expect(!isSeen())
+        try await click(1000, 650, in: window); window.makeKeyAndOrderFront(nil)
+        #expect(!isSeen() && !NSApp.isActive)
+    }
     // Four pins a row at this width, the first row's middle about 78 points down and the second's 136.
     @Test func clickingAPinOpensItsRepository() async throws {
         let window = try await window(HomePage()); defer { window.close() }
@@ -67,13 +91,25 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ClickTests {
         try await click(132, 510, in: window)
         #expect(store.path.last == .contributor("northwind/atlas-api", team.lines(.quarter, .added)[0].id))
     }
+    @Test func aClosedPartOfAReadmeOpensWithAClick() async throws {
+        final class Opened { var links: [String] = [] }
+        let opened = Opened(), text = "<details>\n<summary>More</summary>\n\n[One link that is wide enough](https://a.com/1)\n\n</details>"
+        let window = try await window(MarkdownView(source: text, repo: "a/b").frame(width: 300, alignment: .leading).environment(\.openURL, OpenURLAction { opened.links.append($0.absoluteString); return .handled })); defer { window.close() }
+        try await click(40, 36, in: window); #expect(opened.links.isEmpty)
+        try await click(30, 8, in: window); try await pause(0.4)
+        try await click(40, 36, in: window); #expect(opened.links == ["https://a.com/1"])
+        try await click(30, 8, in: window); try await pause(0.4)
+        try await click(40, 36, in: window); #expect(opened.links.count == 1)
+    }
     @Test func linksInAReadmeTakeTheClickOnEveryLine() async throws {
         final class Opened { var links: [String] = [] }
         let opened = Opened(), text = "See [the branch](https://a.com/1) and [a link that is far too long for one line](https://a.com/2)\n\n| Tool |\n|---|\n| [`one`](https://a.com/3) |"
         let window = try await window(MarkdownView(source: text, repo: "a/b").frame(width: 260).environment(\.openURL, OpenURLAction { opened.links.append($0.absoluteString); return .handled }))
         defer { window.close() }
-        for (x, y) in [(50.0, 8.0), (180, 8), (60, 28), (10, 8), (10, 82)] { try await click(x, y, in: window) }
+        for (x, y) in [(50.0, 8.0), (180, 8), (60, 28), (10, 82)] { try await click(x, y, in: window) }
         #expect(opened.links == ["https://a.com/1", "https://a.com/2", "https://a.com/2", "https://a.com/3"])
+        // The word beside a link. On macOS 26 words you can select wait for a real mouse to let go, and that would stop the test here.
+        if #available(macOS 27, *) { try await click(10, 8, in: window); #expect(opened.links.count == 4) }
     }
     @Test func clickingAStepShowsOnlyItsLog() async throws {
         let window = try await window(RunPage(repo: "northwind/ledger", id: 344)); defer { window.close() }
