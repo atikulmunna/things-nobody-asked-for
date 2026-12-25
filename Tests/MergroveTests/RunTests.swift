@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import SwiftUI
 import Testing
 @testable import Mergrove
 
@@ -131,11 +133,14 @@ struct TextTests {
     func piece(_ piece: Markdown.Piece) -> String {
         switch piece {
         case .text(let text): String(text.characters)
-        case .image(let url, let alt, let size, let link): "image:\(alt):\(url.absoluteString)" + (size == .zero ? "" : ":\(Int(size.width))x\(Int(size.height))") + (link.map { "->\($0.absoluteString)" } ?? "")
+        case .image(let p): "image:\(p.alt):\(p.url.absoluteString)" + (p.size == .zero ? "" : ":\(Int(p.size.width))x\(Int(p.size.height))") + (p.share > 0 ? ":\(Int(p.share * 100))%" : "") + (p.link.map { "->\($0.absoluteString)" } ?? "")
         }
     }
     func blocks(_ text: String, breaks: Bool = false) -> [String] {
-        Markdown.blocks(Markdown.tidy(text, breaks: breaks), repo: "a/b").map {
+        words(Markdown.blocks(Markdown.tidy(text, breaks: breaks), repo: "a/b"))
+    }
+    func words(_ items: [Markdown.Item]) -> [String] {
+        items.map {
             switch $0.block {
             case .text(let t): "text:\(String(t.characters))"
             case .heading(let n, let t): "h\(n):\(String(t.characters))"
@@ -143,7 +148,8 @@ struct TextTests {
             case .code(let c, _): "code:\(c)"
             case .diagram: "diagram"
             case .table(let rows, let titled, _): (titled ? "table:" : "grid:") + rows.map { $0.map { $0.map(piece).joined(separator: "+") }.joined(separator: "|") }.joined(separator: "/")
-            case .image(let url, let alt, let size, let link): piece(.image(url, alt: alt, size: size, link: link))
+            case .pictures(let all): all.map { piece(.image($0)) }.joined(separator: " & ")
+            case .fold(let fold): "\(fold.isOpen ? "open" : "closed")\(fold.level):\(String(fold.title.characters))\(words(fold.items))"
             case .rule: "rule"
             }
         }
@@ -173,6 +179,35 @@ struct TextTests {
         #expect(blocks("<table></table>\n\nText") == ["text:Text"])
         #expect(blocks("| | |\n|---|---|\n| a | b |") == ["grid:a|b"])
     }
+    @Test func picturesStandSideBySide() {
+        #expect(blocks("<p align=\"center\">\n  <img src=\"a.webp\" alt=\"A\" width=\"30%\">\n  <img src=\"b.webp\" alt=\"B\" width=\"30%\">\n</p>") == ["image:A:a.webp:30% & image:B:b.webp:30%"])
+        #expect(blocks("![A](a.png)<br>![B](b.png)\n\n![C](c.png) and ![D](d.png)") == ["image:A:a.png", "image:B:b.png", "image:C:c.png", "image:D:d.png", "text:and"])
+        #expect(blocks("<a href=\"https://a.com/x\"><img src=\"g.png\" width=\"50%\" alt=\"G\"></a>") == ["image:G:g.png:50%->https://a.com/x"])
+        #expect(blocks("![L](l.png#gh-light-mode-only) ![D](d.png#gh-dark-mode-only)") == ["image:D:d.png"])
+        // As on the web, with a space between two of them.
+        #expect(PictureRows.lines([222, 222, 222], in: 740) == [0..<3] && PictureRows.lines([244, 244, 244], in: 740) == [0..<3] && PictureRows.lines([370, 370], in: 740) == [0..<1, 1..<2])
+        #expect(PictureRows.lines([740, 100, 600, 100], in: 740) == [0..<1, 1..<3, 3..<4] && PictureRows.lines([], in: 740).isEmpty && PictureRows.lines([900], in: 740) == [0..<1])
+    }
+    @Test func detailsStayClosed() {
+        #expect(blocks("<details>\n<summary><h2>Screenshots</h2></summary>\n\n| a |\n|---|\n| 1 |\n\n</details>\n\n## Next") == [#"closed2:Screenshots["table:a/1"]"#, "h2:Next"])
+        // One in another, with code, which is cleaned piece by piece.
+        #expect(blocks("<details open><summary><b>Setup</b> steps</summary>\n\n```sh\nmake\n```\n\n<details>\n\nMore\n\n</details>\n</details>\n\nAfter")
+            == [##"open0:Setup steps["code:make", "closed0:Details[\"text:More\"]"]"##, "text:After"])
+        #expect(blocks("<details><summary>Never closed</summary>\n\nText") == [#"closed0:Never closed["text:Text"]"#] && blocks("</details>\n\nText") == ["text:Text"])
+        #expect(blocks("- one\n  <details>\n  <summary>More</summary>\n\n  Words\n\n  </details>\n- two").first == "1•:one")
+        #expect(blocks("| a |\n|---|\n| <details><summary>More</summary>Words</details> |") == ["table:a/More\nWords"])
+        #expect(blocks("```html\n<details>\n```") == ["code:<details>"])
+    }
+    @Test func onlyMovingPicturesPlay() throws {
+        func gif(_ frames: Int) throws -> Data {
+            let data = NSMutableData(), target = try #require(CGImageDestinationCreateWithData(data, "com.compuserve.gif" as CFString, frames, nil))
+            let context = try #require(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            for i in 0..<frames { context.setFillColor(gray: Double(i % 2), alpha: 1); context.fill(CGRect(x: 0, y: 0, width: 2, height: 2)); CGImageDestinationAddImage(target, try #require(context.makeImage()), nil) }
+            CGImageDestinationFinalize(target)
+            return data as Data
+        }
+        #expect(try MovingPicture.moves(gif(3)) && !MovingPicture.moves(gif(1)) && !MovingPicture.moves(Data("no picture".utf8)))
+    }
     @Test func indentedHTMLIsNotCode() {
         #expect(blocks("<div>\n    <p>\n        Words\n    </p>\n</div>") == ["text:Words"])
         #expect(blocks("Text\n\n    let a = 1") == ["text:Text", "code:let a = 1"])
@@ -190,14 +225,14 @@ struct TextTests {
     }
     @Test func picturesKeepTheirSize() {
         #expect(blocks("<img width=160 src='a.png'>") == ["image:Image:a.png:160x0"]); #expect(blocks("<img src=\"a.png\" height=\"40px\" data-width=\"9\">") == ["image:Image:a.png:0x40"])
-        #expect(blocks("<img src=\"a.png\" width=\"50%\">") == ["image:Image:a.png"])
+        #expect(blocks("<img src=\"a.png\" width=\"50%\">") == ["image:Image:a.png:50%"])
     }
     @Test func picturesKeepTheirLinks() {
         #expect(blocks("<p align=\"center\">\n  <a href=\"https://github.com/a/b/releases/download/v1/A.dmg\"><img src=\"docs/download.png\" width=\"208\" alt=\"Download\"></a>\n</p>")
             == ["image:Download:docs/download.png:208x0->https://github.com/a/b/releases/download/v1/A.dmg"])
         #expect(blocks("[![Shot](a.png)](docs/b.md) and [![Top](c.png)](#top)") == ["image:Shot:a.png->https://github.com/a/b/blob/HEAD/docs/b.md", "image:Top:c.png", "text:and"])
         #expect(blocks("| a |\n|---|\n| [![Get](g.png)](https://a.com/x) |") == ["table:a/image:Get:g.png->https://a.com/x"])
-        #expect(blocks("[![A](a.png#gh-dark-mode-only) ![B](b.png \"B\")](https://a.com/badge) text") == ["image:A:a.png->https://a.com/badge", "image:B:b.png->https://a.com/badge", "text:text"])
+        #expect(blocks("[![A](a.png#gh-dark-mode-only) ![B](b.png \"B\")](https://a.com/badge) text") == ["image:A:a.png->https://a.com/badge & image:B:b.png->https://a.com/badge", "text:text"])
         #expect(blocks("| a |\n|---|\n| <a href=\"https://a.com/x\"><img src=\"g.png\" width=\"64\" alt=\"G\"><br>**Name**</a> |") == ["table:a/image:G:g.png:64x0->https://a.com/x+Name"])
         // Nothing from another site loads on its own, so these stay words that link.
         #expect(blocks("[![CI](https://img.shields.io/x.svg)](https://a.com) [![Tip](https://b.com/tip.png)](https://b.com)") == ["text:CI Tip"])

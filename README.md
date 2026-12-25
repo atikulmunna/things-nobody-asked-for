@@ -49,7 +49,8 @@ written in Swift and SwiftUI, dark and quiet, with color only where it tells you
 - **People**: what everyone contributed, as a graph of commits, lines added or lines removed over a month, a year or all
   the time. Click somebody for their own graph and their latest commits. If you manage a repository you can also see
   who has access, invite somebody and remove them again.
-- **Readmes and comments** are drawn natively, with tables, task lists, images and Mermaid diagrams.
+- **Readmes and comments** are drawn natively, with tables, task lists, moving images, parts that fold and Mermaid
+  diagrams.
 - **Code** is colored for about 35 languages, in files, diffs and code blocks. Make it bigger or smaller with ⌘+ and ⌘−.
 
 ### Pins
