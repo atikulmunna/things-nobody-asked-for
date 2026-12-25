@@ -130,6 +130,16 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct SignInTests {
         try await until { again.ready }
         second.cancel()
 
+        // Asking for more while signed in changes nothing until it's approved.
+        defaults.set(Date.now, forKey: "hoursCounted")
+        store.account.signIn()
+        try await until { store.account.signingIn != nil && store.account.signingIn != .asking }
+        #expect(store.ready && !store.account.needsSignIn)
+        store.account.cancelSignIn()
+        #expect(store.ready && store.account.signingIn == nil && defaults.object(forKey: "hoursCounted") != nil)
+        store.account.signIn()
+        try await until { !store.ready }
+        #expect(store.account.signingIn == nil && !store.account.needsSignIn && defaults.object(forKey: "hoursCounted") == nil)
         store.drafts["a/b#1"] = "Unsent"
         store.signOut()
         work.cancel(); work = Task { await store.start() }

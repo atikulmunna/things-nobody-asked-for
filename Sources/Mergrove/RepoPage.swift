@@ -25,6 +25,7 @@ struct RepoPage: View {
                 HStack(spacing: 8) {
                     (store.needsOwner(id) ? Text("\(Text(repo.owner + "/").foregroundStyle(Palette.lichen))\(repo.name)") : Text(repo.name)).font(.pageTitle).foregroundStyle(Palette.mist).textSelection(.enabled)
                     RepoMarks(repo: repo, size: 11)
+                    Stars(repo: repo, size: 11)
                     PinButton(id: id, pinned: store.isPinned(id))
                     Spacer()
                     if let run = repo.run {
@@ -49,7 +50,7 @@ struct RepoPage: View {
                 }
                 HStack {
                     Tabs(items: [(.readme, "Readme", .readme), (.pulls, count("Pull requests", repo.pullRequests), .pulls), (.issues, count("Issues", repo.issues), .issues),
-                                 (.runs, "Runs", .runs), (.code, "Code", .code)], selection: $tab)
+                                 (.runs, "Runs", .runs), (.code, "Code", .code), (.releases, "Releases", .releases), (.people, "People", .people)], selection: $tab)
                     Spacer(minLength: 0).layoutPriority(-2)
                     if showsCode { ZoomButtons().ifItFits() }
                     if tab == .pulls || tab == .issues { Tabs(items: [(true, "Open"), (false, "Closed")], selection: $open) }
@@ -70,9 +71,16 @@ struct RepoPage: View {
     @ViewBuilder private var content: some View {
         switch tab {
         case .readme:
-            Loaded("readme/\(id)/\(ref)") { try await store.github().readme(id, ref: ref) } content: { text in
-                page { MarkdownView(source: text, repo: id, ref: ref, breaks: false, skipTitle: repo.name).frame(maxWidth: .infinity, alignment: .leading) }.id(ref)
+            page {
+                HStack(alignment: .top, spacing: 36) {
+                    Loaded("readme/\(id)/\(ref)") { try await store.github().readme(id, ref: ref) } content: { text in
+                        MarkdownView(source: text, repo: id, ref: ref, breaks: false, skipTitle: repo.name).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    AboutColumn(repo: repo, tab: $tab)
+                }
             }
+            .id(ref)
         case .pulls:
             let key = "pulls/\(id)/\(open)"
             Loaded(key, amount: rows[key] ?? 0) { try await store.github().pulls(id, open: open, count: rows[key] ?? store.known(key)) } content: { list($0, key, "pull requests") }
@@ -91,6 +99,34 @@ struct RepoPage: View {
                 }
             }
         case .code: CodeBrowser(repo: id, ref: ref).id(ref)
+        case .releases:
+            let key = "releases/\(id)"
+            Loaded(key, amount: rows[key] ?? 0) { try await store.github().releases(id, count: rows[key] ?? store.known(key)) } content: { releases in
+                page(inset: 18) {
+                    LazyVStack(spacing: 1) {
+                        ForEach(releases.items) { ReleaseRow(repo: id, release: $0) }
+                        more(releases, key, 30)
+                        if releases.items.isEmpty { Empty(text: "Nothing has been released here yet") }
+                    }
+                }
+            }
+        case .people:
+            let key = "contributors/\(id)"
+            page(inset: 18) {
+                VStack(alignment: .leading, spacing: 26) {
+                    if repo.canWrite { AccessList(repo: repo) }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Contributors").font(.strong13).foregroundStyle(Palette.mist).frame(height: 28).padding(.horizontal, 12)
+                        Loaded(key, amount: rows[key] ?? 0) { try await store.github().contributors(id, count: rows[key] ?? store.known(key)) } content: { people in
+                            LazyVStack(spacing: 1) {
+                                ForEach(people.items) { ContributorRow(contributor: $0, most: people.items[0].commits) }
+                                more(people, key, 100)
+                                if people.items.isEmpty { Empty(text: "Nobody has committed here yet") }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

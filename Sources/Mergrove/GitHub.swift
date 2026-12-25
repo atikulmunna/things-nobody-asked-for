@@ -87,6 +87,10 @@ actor GitHubClient {
     private let plain: URLSession
     private var cache: [String: (etag: String, body: Data)] = [:]
     private var typical: [Int: TimeInterval] = [:]
+    /// What the login is allowed to do. Some kinds of logins don't say.
+    private var scopes: Set<String>?
+    /// Without this permission GitHub leaves private repositories out of your contributions, and doesn't mention it.
+    var countsPrivateWork: Bool { scopes.map { !$0.isDisjoint(with: ["read:user", "user"]) } ?? true }
 
     init(token: String, config: URLSessionConfiguration = .ephemeral) { self.init(Logins(Login(token: token), source: .fixed), config: config) }
     init(_ logins: Logins, config: URLSessionConfiguration = .ephemeral) {
@@ -189,17 +193,19 @@ actor GitHubClient {
         return String(decoding: data.suffix(3_000_000), as: UTF8.self)
     }
 
-    /// Where a run's file can be fetched for the next few minutes, and what it is called.
-    func artifact(_ repo: String, _ id: Int) async throws -> (link: URL, name: String?) {
-        let link = try await place("repos/\(repo)/actions/artifacts/\(id)/zip")
+    /// Where a file of a run or a release can be fetched for the next few minutes, and what it is called.
+    func link(to file: Artifact, in repo: String) async throws -> (link: URL, name: String?) {
+        if file.isReleased { return (try await place("repos/\(repo)/releases/assets/\(file.id)", accept: "application/octet-stream"), Self.safeName(file.name)) }
+        let link = try await place("repos/\(repo)/actions/artifacts/\(file.id)/zip")
         return (link, Self.fileName(link))
     }
     /// The name is part of the link: rscd=attachment; filename="report.zip"
     static func fileName(_ link: URL) -> String? {
         let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems
         guard let name = items?.first(where: { $0.name == "rscd" })?.value?.firstMatch(of: /filename="([^"]+)"/)?.1 else { return nil }
-        return String(name.replacing("/", with: "-").drop { $0 == "." }).nonEmpty
+        return safeName(String(name))
     }
+    private static func safeName(_ name: String) -> String? { String(name.replacing("/", with: "-").drop { $0 == "." }).nonEmpty }
     func download(_ link: URL, to place: URL, moved: @escaping @Sendable (Double) -> Void) async throws {
         let file: URL, answer: URLResponse
         do { (file, answer) = try await plain.download(from: link, delegate: Meter(moved)) }
@@ -217,8 +223,10 @@ actor GitHubClient {
     }
 
     /// GitHub answers with a link for what it keeps on another host. Only its own storage is followed.
-    private func place(_ path: String) async throws -> URL {
-        let (_, response) = try await send(try await request(path))
+    private func place(_ path: String, accept: String? = nil) async throws -> URL {
+        var request = try await self.request(path)
+        if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
+        let (_, response) = try await send(request)
         guard let place = response.value(forHTTPHeaderField: "Location").flatMap(URL.init), place.scheme == "https", let host = place.host(),
               host.hasSuffix(".blob.core.windows.net") || host.hasSuffix(".githubusercontent.com") else { throw GitHubError(status: response.statusCode) }
         return place
@@ -243,7 +251,9 @@ actor GitHubClient {
         catch { throw GitHubError.offline }
         guard let http = response as? HTTPURLResponse else { throw GitHubError.offline }
         switch http.statusCode {
-        case 200..<300, 302, 304: return (data, http)
+        case 200..<300, 302, 304:
+            if let list = http.value(forHTTPHeaderField: "X-OAuth-Scopes") { scopes = Set(list.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }) }
+            return (data, http)
         case 401:
             guard again, let used = request.value(forHTTPHeaderField: "Authorization")?.dropFirst("Bearer ".count) else { throw logins.ended }
             let token = try await logins.renew(String(used))
@@ -372,7 +382,7 @@ enum API {
         }
         let nameWithOwner: String, description: String?, isPrivate: Bool, pushedAt: Date?, parent: Parent?
         struct Parent: Decodable, Sendable { let nameWithOwner: String }
-        let primaryLanguage: Language?, pullRequests: Count?, issues: Count?, defaultBranchRef: Branch?
+        let primaryLanguage: Language?, pullRequests: Count?, issues: Count?, defaultBranchRef: Branch?, stargazerCount: Int?
     }
     struct Viewer: Decodable, Sendable {
         struct Pins: Decodable, Sendable {
@@ -385,15 +395,38 @@ enum API {
         let viewer: Body
     }
 
-    static let basics = "nameWithOwner description isPrivate pushedAt parent{nameWithOwner} primaryLanguage{name} defaultBranchRef{name} owner{avatarUrl(size:64) __typename} viewerPermission"
-    /// Kept light on purpose: adding issue counts for 100 repositories makes GitHub time out.
+    /// Who you are, and what the pins show first. All that Home has to wait for.
+    struct Opening: Decodable, Sendable {
+        private struct Key: CodingKey {
+            let stringValue: String, intValue: Int? = nil
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
+        private struct Person: Decodable { let login: String }
+        let login: String, nodes: [Node]
+        init(from decoder: any Decoder) throws {
+            let all = try decoder.container(keyedBy: Key.self), you = Key(stringValue: "viewer")
+            login = try all.decode(Person.self, forKey: you).login
+            // One that is gone is left out.
+            nodes = all.allKeys.filter { $0.stringValue != you.stringValue }.compactMap { try? all.decode(Node.self, forKey: $0) }
+        }
+    }
+
+    static let basics = "nameWithOwner description isPrivate pushedAt parent{nameWithOwner} primaryLanguage{name} owner{avatarUrl(size:64) __typename} viewerPermission stargazerCount"
+    /// Kept light on purpose: issue counts for 100 repositories make GitHub time out, and the names of their main branches take it twice as long.
     static let viewer = """
         query($a:[RepositoryAffiliation!],$c:String){viewer{login pinnedItems(first:6,types:REPOSITORY){nodes{... on Repository{nameWithOwner}}}
         repositories(first:100,after:$c,ownerAffiliations:$a,affiliations:$a,orderBy:{field:PUSHED_AT,direction:DESC})
         {nodes{\(basics)} pageInfo{hasNextPage endCursor}}}}
         """
 
+    static func opening(_ ids: [String]) -> (String, [String: any Sendable]) {
+        ids.isEmpty ? ("{viewer{login}}", [:]) : each(ids, "defaultBranchRef{name}", also: "viewer{login} ")
+    }
     static func details(_ ids: [String]) -> (String, [String: any Sendable]) {
+        each(ids, "pullRequests(states:OPEN){totalCount} issues(states:OPEN){totalCount} defaultBranchRef{name target{... on Commit{messageHeadline}}}")
+    }
+    private static func each(_ ids: [String], _ more: String, also: String = "") -> (String, [String: any Sendable]) {
         var variables: [String: any Sendable] = [:], names: [String] = [], fields: [String] = []
         for (i, id) in ids.enumerated() {
             let parts = id.split(separator: "/", maxSplits: 1).map(String.init)
@@ -403,9 +436,8 @@ enum API {
             fields.append("r\(i):repository(owner:$o\(i),name:$n\(i)){...F}")
         }
         return ("""
-            query(\(names.joined(separator: ","))){\(fields.joined(separator: " "))}
-            fragment F on Repository{\(basics) pullRequests(states:OPEN){totalCount} issues(states:OPEN){totalCount}
-            defaultBranchRef{target{... on Commit{messageHeadline}}}}
+            query(\(names.joined(separator: ","))){\(also)\(fields.joined(separator: " "))}
+            fragment F on Repository{\(basics) \(more)}
             """, variables)
     }
 

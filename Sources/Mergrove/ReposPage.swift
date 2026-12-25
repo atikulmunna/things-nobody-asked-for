@@ -51,7 +51,8 @@ struct ReposPage: View {
                         ForEach(group.repos) { RepoRow(repo: $0, showsPart: true, roomy: roomy) }
                     }
                 } else { ForEach(own) { RepoRow(repo: $0) } }
-                if shared ? store.sharedGroups.isEmpty : own.isEmpty {
+                if !store.reposLoaded { ProgressView().controlSize(.small).padding(.top, 40).frame(maxWidth: .infinity) }
+                else if shared ? store.sharedGroups.isEmpty : own.isEmpty {
                     Empty(text: store.search.isEmpty ? (shared ? "Repositories other people share with you show up here" : filter.none) : "Nothing matches “\(store.search)”\(filter == .all ? "" : filter == .hidden ? " among the private ones" : " among the forks")")
                 }
             }
@@ -84,6 +85,7 @@ struct RepoRow: View {
                         name.font(.strong13).foregroundStyle(Palette.mist).lineLimit(1).truncationMode(.middle)
                         RepoMarks(repo: repo)
                         if let parent = repo.parent, store.original(of: repo) == nil { ForkGlyph(size: 11).foregroundStyle(Palette.lichen).help("Fork of \(parent)") }
+                        Stars(repo: repo).padding(.leading, 3)
                     }
                     if !detail.isEmpty { Text(detail).font(.small).foregroundStyle(Palette.lichen).lineLimit(1).padding(.leading, amongOthers ? 28 : 30) }
                 }

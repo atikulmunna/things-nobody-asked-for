@@ -1,9 +1,14 @@
 import AppKit
 import SwiftUI
 
-/// A file a run left behind, such as a report or a build. GitHub keeps it for a while, usually as a zip.
+/// A file a run left behind, such as a report or a build. GitHub keeps it for a while, usually as a zip. Files of releases stay.
 struct Artifact: Identifiable, Equatable, Sendable {
     let id: Int, name: String, size: Int, expired: Bool
+    /// How often it was downloaded, which GitHub counts only for releases.
+    var downloads: Int?
+    var isReleased: Bool { downloads != nil }
+    /// GitHub numbers the files of runs and those of releases separately.
+    var key: Int { isReleased ? -id : id }
 }
 
 /// Files on their way from GitHub to this Mac. They keep going while you look at other pages.
@@ -16,21 +21,21 @@ final class Downloads {
     @ObservationIgnored var choosePlace: (_ name: String) async -> URL? = Downloads.panel
 
     func start(_ file: Artifact, from repo: String, _ client: GitHubClient) {
-        guard tasks[file.id] == nil else { return }
-        states[file.id] = .asking
-        tasks[file.id] = Task {
-            defer { tasks[file.id] = nil }
+        guard tasks[file.key] == nil else { return }
+        states[file.key] = .asking
+        tasks[file.key] = Task {
+            defer { tasks[file.key] = nil }
             do {
-                let name = try await client.artifact(repo, file.id).name ?? "\(file.name).zip"
-                guard let place = await choosePlace(name), !Task.isCancelled else { states[file.id] = nil; return }
-                states[file.id] = .loading(0)
+                let name = try await client.link(to: file, in: repo).name ?? "\(file.name).zip"
+                guard let place = await choosePlace(name), !Task.isCancelled else { states[file.key] = nil; return }
+                states[file.key] = .loading(0)
                 // A link lives only for a few minutes, and choosing a place can take longer, so this asks for a new one.
-                let link = try await client.artifact(repo, file.id).link
-                try await client.download(link, to: place) { share in Task { @MainActor in self.moved(file.id, share) } }
-                states[file.id] = .saved(place)
+                let link = try await client.link(to: file, in: repo).link
+                try await client.download(link, to: place) { share in Task { @MainActor in self.moved(file.key, share) } }
+                states[file.key] = .saved(place)
             }
-            catch is CancellationError { states[file.id] = nil }
-            catch { states[file.id] = .failed((error as? GitHubError)?.message ?? "The file couldn't be saved there") }
+            catch is CancellationError { states[file.key] = nil }
+            catch { states[file.key] = .failed((error as? GitHubError)?.message ?? "The file couldn't be saved there") }
         }
     }
     func stop(_ id: Int) { tasks[id]?.cancel() }
@@ -62,14 +67,14 @@ struct ArtifactList: View {
     private var rows: some View { VStack(spacing: 1) { ForEach(files) { ArtifactRow(repo: repo, file: $0) } } }
 }
 
-private struct ArtifactRow: View {
+struct ArtifactRow: View {
     @Environment(Store.self) private var store
     let repo: String, file: Artifact
 
     var body: some View {
-        let state = store.downloads.states[file.id]
+        let state = store.downloads.states[file.key]
         Row(height: 46) { act(state) } content: {
-            Image(systemName: "doc.zipper").font(.system(size: 14)).foregroundStyle(Palette.lichen).frame(width: 18).accessibilityHidden(true)
+            Image(systemName: file.isReleased ? "shippingbox" : "doc.zipper").font(.system(size: 14)).foregroundStyle(Palette.lichen).frame(width: 18).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.name).font(.body13).foregroundStyle(file.expired ? Palette.lichen : Palette.mist).lineLimit(1).truncationMode(.middle)
                 Text(detail(state)).font(.small).monospacedDigit().foregroundStyle(color(state)).lineLimit(1)
@@ -88,7 +93,7 @@ private struct ArtifactRow: View {
     private func act(_ state: Downloads.State?) {
         switch state {
         case .asking: break
-        case .loading: store.downloads.stop(file.id)
+        case .loading: store.downloads.stop(file.key)
         case .saved(let place) where FileManager.default.fileExists(atPath: place.path): NSWorkspace.shared.activateFileViewerSelecting([place])
         case nil, .failed, .saved: store.download(file, from: repo)
         }
@@ -99,7 +104,7 @@ private struct ArtifactRow: View {
         case .loading(let share): "\(Int(share * 100))% of \(size)"
         case .saved: "Show in Finder"
         case .failed(let reason): reason
-        case nil, .asking: file.expired ? "GitHub has deleted this" : size
+        case nil, .asking: file.expired ? "GitHub has deleted this" : size + (file.downloads.map { ", \($0.formatted()) download\($0 == 1 ? "" : "s")" } ?? "")
         }
     }
     private func color(_ state: Downloads.State?) -> Color {

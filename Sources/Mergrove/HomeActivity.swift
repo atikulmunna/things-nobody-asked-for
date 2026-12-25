@@ -54,11 +54,6 @@ struct YearView: View {
     @State var hours: [Int] = []
     @State private var pointedHour: Int?
     private static let top = 20.0
-    /// One for each of the most used languages. Always the same order, so that neighbors never look alike.
-    private static let pigments = [Palette.teal, Palette.blue, Palette.amber, Palette.pink, Color(hex: 0xFF8F6B)]
-    private func color(of language: String?) -> Color {
-        year.languages.firstIndex { $0.name == language && language != nil }.map { Self.pigments[$0 % Self.pigments.count] } ?? Palette.track
-    }
     private var layout: YearLayout { YearLayout(room: room, weeks: year.weeks.count) }
 
     var body: some View {
@@ -66,6 +61,10 @@ struct YearView: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("Your year").font(.heading).foregroundStyle(Palette.mist)
                 Text(line).font(.small).foregroundStyle(Palette.lichen).monospacedDigit().lineLimit(1)
+                if year.isPublicOnly, store.account.canSignIn, pointed == nil {
+                    Button("Include private repositories") { store.account.signIn() }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.blue).fixedSize()
+                        .help("GitHub left them out. It counts them once you sign in again and allow Mergrove to read your profile.")
+                }
             }
             let layout = layout
             if layout.isRow {
@@ -210,29 +209,18 @@ struct YearView: View {
         let count = year.languages.count, columns = count == 4 ? 2 : min(count, 3)
         return VStack(alignment: .leading, spacing: 11) {
             caption("Languages")
-            GeometryReader { room in
-                let free = room.size.width - 2 * Double(year.languages.count - 1)
-                HStack(spacing: 2) { ForEach(year.languages, id: \.name) { Rectangle().fill(color(of: $0.name)).frame(width: max(2, free * $0.share)) } }.clipShape(.capsule)
-            }
-            .frame(height: 8)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12, alignment: .leading), count: columns), alignment: .leading, spacing: 8) {
-                ForEach(year.languages, id: \.name) { language in
-                    HStack(spacing: 6) {
-                        Circle().fill(color(of: language.name)).frame(width: 7, height: 7)
-                        Text(language.name ?? "Other").foregroundStyle(Palette.mist)
-                        Text(language.share < 0.01 ? "under 1%" : "\(Int((language.share * 100).rounded()))%").foregroundStyle(Palette.lichen).monospacedDigit().fixedSize()
-                    }
-                    .font(.small).lineLimit(1).accessibilityElement(children: .combine)
-                    .help("\(language.commits.formatted()) commit\(language.commits == 1 ? "" : "s") in \(language.name.map { "repositories that are mostly \($0)" } ?? "other repositories")")
-                }
-            }
+            LanguageBar(parts: year.languages.map { one in
+                LanguageBar.Part(name: one.name, share: one.share, help: "\(one.commits.formatted()) commit\(one.commits == 1 ? "" : "s") in \(one.name.map { "repositories that are mostly \($0)" } ?? "other repositories")")
+            }, columns: columns)
         }
     }
     @ViewBuilder private var places: some View {
         if !year.places.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 caption("Most commits").padding(.bottom, 4)
-                ForEach(year.places, id: \.repo) { PlaceRow(place: $0, share: Double($0.commits) / Double(max(year.places[0].commits, 1)), bar: color(of: $0.language)) }
+                ForEach(Array(year.places.enumerated()), id: \.element.repo) { i, place in
+                    PlaceRow(place: place, share: Double(place.commits) / Double(max(year.places[0].commits, 1)), bar: Palette.ranks[i % Palette.ranks.count])
+                }
             }
         }
     }

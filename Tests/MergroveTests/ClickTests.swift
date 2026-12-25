@@ -46,6 +46,33 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ClickTests {
         try await click(150, 78, in: window)
         #expect(store.path == [.repo("northwind/atlas-api")])
     }
+    @Test func theColumnBesideTheReadmeLeadsToMore() async throws {
+        store.open(.repo("northwind/atlas-api"))
+        let window = try await window(RepoPage(id: "northwind/atlas-api", tab: .readme)); defer { window.close() }
+        // Its first line says "Releases", at the right and under the tabs, and below that is the latest one.
+        try await click(850, 238, in: window)
+        #expect(store.path == [.repo("northwind/atlas-api", .releases)])
+        try await click(400, 295, in: window)
+        #expect(store.path == [.repo("northwind/atlas-api", .releases), .release("northwind/atlas-api", 34)])
+    }
+    @Test func clickingAStepShowsOnlyItsLog() async throws {
+        let window = try await window(RunPage(repo: "northwind/ledger", id: 344)); defer { window.close() }
+        func log() -> String {
+            func find(_ view: NSView) -> NSTextView? { view as? NSTextView ?? view.subviews.lazy.compactMap(find).first }
+            return window.contentView.flatMap(find)?.string ?? ""
+        }
+        let whole = log()
+        #expect(whole.contains("swift build --build-tests") && whole.contains("swift test --filter IntegrationTests"))
+        // The third step of the job that failed, then the same one again, then another and the job itself.
+        try await click(150, 250, in: window)
+        #expect(log().hasPrefix("Run swift test --skip IntegrationTests") && whole.contains(log()) && !log().contains("--filter"))
+        try await click(150, 250, in: window)
+        #expect(log() == whole)
+        try await click(150, 275, in: window)
+        #expect(log().hasPrefix("Run swift test --filter IntegrationTests"))
+        try await click(150, 164, in: window)
+        #expect(log() == whole)
+    }
     @Test func draggingAPinMovesItWithoutOpeningIt() async throws {
         let window = try await window(HomePage()); defer { window.close() }
         let before = store.pinned

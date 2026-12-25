@@ -33,6 +33,10 @@ enum Palette {
     static let removed = Color(hex: 0x38161A)
     /// A day of the year on Home, from nothing to one of your busiest.
     static let shades = [Color(hex: 0x1F1F1F), Color(hex: 0x16401F), Color(hex: 0x1F6B31), Color(hex: 0x2C9945), green]
+    /// Your most used languages: the theme's teal and blue, and its amber, pink and light blue a little calmer. In this order neighbors differ for color-blind eyes too.
+    static let languages = [Color(hex: 0x00AC96), Color(hex: 0x006AFF), Color(hex: 0xC88A00), Color(hex: 0xE0407A), Color(hex: 0x3C9DE6)]
+    /// Your most used repositories, from first to fifth: the theme's blue, step by step darker.
+    static let ranks = [Color(hex: 0x7CC5FF), blue, Color(hex: 0x2490FF), Color(hex: 0x0070F3), Color(hex: 0x0055BB)]
 }
 
 extension Color {

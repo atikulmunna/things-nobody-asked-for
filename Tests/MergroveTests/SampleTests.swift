@@ -46,8 +46,11 @@ import Testing
             #expect(runs.isEmpty == (DemoFeed.workflow(repo.id) == nil))
             if let latest = repo.run { #expect(runs.contains(latest)) }
             for job in runs.prefix(4).flatMap(\.jobs) where job.hasLog {
-                let log = try #require(store.samplePage("log/\(repo.id)/\(job.id)") as? [LogText.Line])
-                #expect(log.contains(where: \.isError) == (job.phase == .failed), "\(repo.id) \(job.name)")
+                let log = try #require(store.samplePage("log/\(repo.id)/\(job.id)") as? JobLog)
+                #expect(log.lines.contains(where: \.isError) == (job.phase == .failed), "\(repo.id) \(job.name)")
+                // Every step has its part, and together they are the whole log.
+                let steps = job.steps.filter { $0.phase != .skipped }
+                #expect(steps.flatMap { log.lines(of: $0.id) } == log.lines && steps.allSatisfy { log.lines(of: $0.id).contains(where: \.isError) == ($0.phase == .failed) }, "\(repo.id) \(job.name)")
             }
         }
     }

@@ -94,7 +94,7 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct CodeSizeTests {
     @Test func theButtonsWork() async throws {
         let run = try #require(store.repos["northwind/ledger"]?.run)
         store.kept["run/northwind/ledger/344"] = run
-        for job in run.jobs { store.kept["log/northwind/ledger/\(job.id)"] = [LogText.Line(text: "Done", isError: false, isHeading: false)] }
+        for job in run.jobs { store.kept["log/northwind/ledger/\(job.id)"] = JobLog(lines: [LogText.Line(text: "Done", isError: false, isHeading: false)]) }
         let window = try await show(RunPage(repo: "northwind/ledger", id: 344)); defer { window.close() }
         func click(_ x: Double) async throws {
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {

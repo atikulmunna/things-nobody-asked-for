@@ -5,9 +5,13 @@ struct Repositories: Sendable { var nodes: [API.Node] = [], pins: [String] = [],
 
 /// Questions that one page asks and shows the answer to. The answers are worked out away from the main thread.
 extension GitHubClient {
-    private nonisolated func parts(_ repo: String) -> [String: any Sendable] {
+    nonisolated func parts(_ repo: String) -> [String: any Sendable] {
         let parts = repo.split(separator: "/", maxSplits: 1).map(String.init)
         return ["o": parts.first ?? "", "n": parts.last ?? ""]
+    }
+    nonisolated func opening(_ pins: [String]) async throws -> API.Opening {
+        let (text, variables) = API.opening(pins)
+        return try await query(text, variables)
     }
     /// All pages of a repository list, up to a thousand.
     nonisolated func repositories(_ kinds: [String]) async throws -> Repositories {
@@ -52,24 +56,24 @@ extension GitHubClient {
     }
     nonisolated func commit(_ repo: String, _ sha: String) async throws -> API.FullCommit { try await get("repos/\(repo)/commits/\(Self.escape(sha))") }
     nonisolated func pulls(_ repo: String, open: Bool, count: Int = 0) async throws -> Listing<ThreadSummary> {
-        try await threads(count, parts(repo).merging(["s": open ? ["OPEN"] : ["MERGED", "CLOSED"]]) { $1 }) { variables in
+        try await list(count, parts(repo).merging(["s": open ? ["OPEN"] : ["MERGED", "CLOSED"]]) { $1 }, { $0.model }) { variables in
             let answer: API.Pulls = try await query(API.pulls, variables)
             return answer.repository?.pullRequests
         }
     }
     nonisolated func issues(_ repo: String, open: Bool, count: Int = 0) async throws -> Listing<ThreadSummary> {
-        try await threads(count, parts(repo).merging(["s": [open ? "OPEN" : "CLOSED"]]) { $1 }) { variables in
+        try await list(count, parts(repo).merging(["s": [open ? "OPEN" : "CLOSED"]]) { $1 }, { $0.model }) { variables in
             let answer: API.Issues = try await query(API.issues, variables)
             return answer.repository?.issues
         }
     }
     /// Asks for one page after another until there are enough.
-    private nonisolated func threads(_ count: Int, _ variables: [String: any Sendable],
-                                     _ ask: ([String: any Sendable]) async throws -> API.Nodes<API.Item>?) async throws -> Listing<ThreadSummary> {
-        var list = Listing<ThreadSummary>(), variables = variables, next: String?
+    private nonisolated func list<Answer: Decodable & Sendable, Item: Identifiable & Sendable>(_ count: Int, _ variables: [String: any Sendable], _ model: (Answer) -> Item?,
+                                                                                              _ ask: ([String: any Sendable]) async throws -> API.Nodes<Answer>?) async throws -> Listing<Item> {
+        var list = Listing<Item>(), variables = variables, next: String?
         repeat {
             guard let page = try await ask(variables) else { throw GitHubError.server(404) }
-            list.add(page.nodes.map(\.model), total: page.totalCount)
+            list.add(page.nodes.compactMap(model), total: page.totalCount)
             next = page.next
             variables["c"] = next
         } while next != nil && list.count < count
@@ -104,7 +108,10 @@ extension GitHubClient {
         // A run is worth showing without its files.
         return found.model(jobs: try await jobs, artifacts: (try? await files.models) ?? [], typical: found.phase.isActive ? await usualLength(repo, found.workflowId) : nil)
     }
-    nonisolated func logLines(_ repo: String, job: Int) async throws -> [LogText.Line] { LogText.parse(try await log(repo, job: job)) }
+    nonisolated func log(_ repo: String, of job: Job) async throws -> JobLog {
+        let lines = LogText.parse(try await log(repo, job: job.id))
+        return JobLog(lines: lines, parts: LogText.parts(lines, of: job.steps))
+    }
     nonisolated func readme(_ repo: String, ref: String = "HEAD") async throws -> String {
         do { return String(decoding: try await raw("repos/\(repo)/readme" + (ref == "HEAD" ? "" : "?ref=\(Self.escape(ref))")), as: UTF8.self) }
         catch GitHubError.server(404) { throw GitHubError.refused("There is no readme here. The files are under Code.") }
@@ -128,6 +135,17 @@ extension GitHubClient {
     nonisolated func code(_ repo: String, _ path: String, ref: String) async throws -> CodeFile { CodeFile(try await file(repo, path, ref: ref), path: path) }
     private static func contents(_ repo: String, _ path: String, _ ref: String) -> String {
         "repos/\(repo)/contents/\(escape(path.split(separator: "/").filter { $0 != "." }.joined(separator: "/")))" + (ref == "HEAD" ? "" : "?ref=\(escape(ref))")
+    }
+    nonisolated func about(_ repo: String) async throws -> About {
+        let answer: API.AboutAnswer = try await query(API.about, parts(repo))
+        guard let about = answer.model else { throw GitHubError.server(404) }
+        return about
+    }
+    nonisolated func releases(_ repo: String, count: Int = 0) async throws -> Listing<ReleaseSummary> {
+        try await list(count, parts(repo), { $0.model }) { variables in
+            let answer: API.Releases = try await query(API.releases, variables)
+            return answer.repository?.releases
+        }
     }
     nonisolated func release(_ repo: String, _ id: Int) async throws -> API.Release { try await get("repos/\(repo)/releases/\(id)") }
     static func escape(_ path: String) -> String {

@@ -193,6 +193,24 @@ struct TextTests {
     }
     @Test func logs() {
         let lines = LogText.parse("\u{FEFF}2026-12-23T10:00:00.1234567Z ##[group]Build\n2026-12-23T10:00:01.0Z \u{1B}[31mred\u{1B}[0m\n2026-12-23T10:00:02.0Z ##[endgroup]\n2026-12-23T10:00:03.0Z ##[error]Broke")
-        #expect(lines == [.init(text: "Build", isError: false, isHeading: true), .init(text: "red", isError: false, isHeading: false), .init(text: "Broke", isError: true, isHeading: false)])
+        #expect(lines == [.init(text: "Build", isError: false, isHeading: true, written: 20261223100000), .init(text: "red", isError: false, isHeading: false, written: 20261223100001),
+                          .init(text: "Broke", isError: true, isHeading: false, written: 20261223100003)])
+        #expect(LogText.parse("no time").first?.written == 0)
+    }
+    @Test func everyStepHasItsPartOfTheLog() throws {
+        func at(_ second: Int) -> Date { Date(timeIntervalSince1970: 1_798_156_800 + Double(second)) }
+        func line(_ second: Double, _ text: String) -> String { "\(at(Int(second)).ISO8601Format().dropLast()).\(Int(second * 10) % 10)000000Z \(text)" }
+        func step(_ id: Int, _ second: Int?, _ phase: Phase = .passed) -> Step { Step(id: id, name: "\(id)", phase: phase, started: second.map(at)) }
+        let log = LogText.parse([line(0, "Current runner version"), line(1.2, "Complete job name: check"), line(1.4, "##[group]Run actions/checkout@v5"), line(1.5, "##[endgroup]"), line(3, "Fetched"),
+                                 // Two that begin in the same second, and one that prints nothing special first.
+                                 line(4.1, "##[group]Run make"), line(4.2, "built"), line(4.6, "##[group]Run make test"), line(4.9, "##[error]1 failed"), line(9, "Uploading"), line(9.5, "Post job cleanup."), line(9.9, "Cleaning up orphan processes")].joined(separator: "\n"))
+        let parts = LogText.parts(log, of: [step(1, 0), step(2, 1), step(3, 4), step(4, 4, .failed), step(5, 5, .skipped), step(6, 7), step(7, 9), step(8, 9), step(9, 11), step(10, nil)])
+        func text(_ step: Int) -> [String] { JobLog(lines: log, parts: parts).lines(of: step).map(\.text) }
+        #expect(text(1) == ["Current runner version", "Complete job name: check"] && text(2) == ["Run actions/checkout@v5", "Fetched"] && text(3) == ["Run make", "built"] && text(4) == ["Run make test", "1 failed"])
+        // Seven only started, so its first line is the first one after that.
+        #expect(text(6) == ["Uploading"] && text(7) == ["Post job cleanup."] && text(8) == ["Cleaning up orphan processes"] && text(9).isEmpty)
+        #expect(JobLog(lines: log, parts: parts).lines(of: nil) == log)
+        // Without times the log stays in one piece.
+        #expect(LogText.parts(LogText.parse("a\nb"), of: [step(1, 0), step(2, 1)]).isEmpty)
     }
 }

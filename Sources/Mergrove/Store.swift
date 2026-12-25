@@ -55,6 +55,8 @@ final class Store {
     private var inboxDate = Date.now
     /// Whether the lists on Home and in the inbox have come in, so an empty one means there is nothing.
     private(set) var listsLoaded = false
+    /// Whether your repositories and the shared ones are here. Home doesn't wait for them.
+    private(set) var reposLoaded = false
     var notice: Notice?
     /// How big code is, on this Mac.
     private(set) var codeSize = CodeSize.normal
@@ -101,7 +103,7 @@ final class Store {
         inbox = DemoFeed.inbox(.now)
         mine.add(DemoFeed.mine(.now), total: nil)
         waiting.add(DemoFeed.waiting(.now), total: nil)
-        listsLoaded = true
+        listsLoaded = true; reposLoaded = true
         watcher.stepDemo()
         ready = true
     }
@@ -304,6 +306,8 @@ final class Store {
         client = nil
         ready = false
         failures = [:]
+        // The new login may see more than the old one.
+        if !demo { defaults.removeObject(forKey: "hoursCounted") }
         watcher.startOver()
         if let problem { say(problem, passed: false) }
     }
@@ -324,7 +328,7 @@ final class Store {
     private func forget() {
         repos = [:]; order = []; sharedOrder = []; pinned = []; inbox = []; waiting = Listing(); mine = Listing(); homeSize = HomeSize(); homeLoaded = HomeSize(); seen = [:]; kept = [:]; drafts = [:]
         path = []; page = .home; search = ""; selected = nil; notice = nil; editingPins = false; chosenPin = nil; downloads.stopAll()
-        listsLoaded = false; account.name = nil; watcher.forget(); alerts.clear()
+        listsLoaded = false; reposLoaded = false; account.name = nil; watcher.forget(); alerts.clear()
         if !demo { defaults.removeObject(forKey: "hours"); defaults.removeObject(forKey: "hoursCounted") }
     }
 
@@ -355,7 +359,7 @@ final class Store {
     /// Your repository that someone else forked. GitHub lets you into forks of private ones, so they are among the shared.
     func original(of repo: Repo) -> String? { repo.parent.flatMap { order.contains($0) && !order.contains(repo.id) ? $0 : nil } }
     func kind(_ id: String) -> Bullet.Kind {
-        order.contains(id) ? .yours : repos[id].flatMap(original) != nil ? .copy : .theirs
+        order.contains(id) || Repo(id: id).owner == account.name ? .yours : repos[id].flatMap(original) != nil ? .copy : .theirs
     }
     private func pinsChanged() {
         // Nobody asks about an unpinned one any more, so nothing would clear its failure.
@@ -384,6 +388,20 @@ final class Store {
         partsAsked[id] = (.now, edits)
         return part
     }
+    /// For the column beside a readme. The People tab starts with the same answers.
+    func about(_ id: String) async throws -> About {
+        let client = try github(), canWrite = repos[id]?.canWrite == true, canManage = repos[id]?.canManage == true
+        async let facts = client.about(id)
+        // The column is worth showing without them, and GitHub refuses to count for the biggest repositories.
+        async let people = try? client.contributors(id)
+        async let access: Access? = { if canWrite { try? await client.access(id, manages: canManage) } else { nil } }()
+        var about = try await facts
+        let (found, members) = await (people, access)
+        guard self.client === client else { throw CancellationError() }
+        if let found { about.contributors = found.items; about.hasMoreContributors = found.hasMore; if known("contributors/\(id)") < found.count { kept["contributors/\(id)"] = found } }
+        if let members { about.members = members.members; kept["access/\(id)"] = members }
+        return about
+    }
     /// When you code. GitHub takes a while to list a year of commits, so the 24 numbers are kept on this Mac and counted again a day later.
     func hours() async throws -> [Int] {
         if let known = defaults.array(forKey: "hours") as? [Int], known.count == 24, let counted = defaults.object(forKey: "hoursCounted") as? Date, abs(counted.timeIntervalSinceNow) < 86_400 { return known }
@@ -407,14 +425,24 @@ final class Store {
         catch { say((error as? GitHubError)?.message ?? "That didn't work", passed: false) }
     }
 
+    var savedPins: [String]? { testPins ?? defaults.stringArray(forKey: "pins") }
+    /// The first answer after starting. False when somebody else signed in, whose pins are different ones.
+    func open(_ answer: API.Opening, pins: [String]) -> Bool {
+        know(answer.login)
+        guard savedPins == pins else { return false }
+        take(answer.nodes)
+        pinned = pins
+        return true
+    }
     /// Your repositories, and other people's that you can work on.
     func take(_ mine: Repositories, shared: Repositories) {
         know(mine.login)
         take(mine.nodes + shared.nodes)
         order = mine.nodes.map(\.nameWithOwner)
         sharedOrder = shared.nodes.map(\.nameWithOwner)
+        reposLoaded = true
         guard !ready else { return }
-        pinned = testPins ?? defaults.stringArray(forKey: "pins") ?? (mine.pins.isEmpty ? Array(order.prefix(6)) : mine.pins)
+        pinned = savedPins ?? (mine.pins.isEmpty ? Array(order.prefix(6)) : mine.pins)
     }
     func take(_ nodes: [API.Node]) { for node in nodes { merge(node) } }
     private func merge(_ node: API.Node) {
@@ -423,9 +451,11 @@ final class Store {
         repo.language = node.primaryLanguage?.name
         repo.isPrivate = node.isPrivate
         repo.canWrite = API.Node.canWrite(node.viewerPermission)
+        repo.canManage = node.viewerPermission == "ADMIN"
         if let picture = node.owner?.avatarUrl { repo.ownerPicture = picture }
         if let type = node.owner?.__typename { repo.ownerIsOrganization = type == "Organization" }
         repo.pushed = node.pushedAt
+        repo.stars = node.stargazerCount ?? repo.stars
         repo.parent = node.parent?.nameWithOwner
         if let branch = node.defaultBranchRef {
             repo.defaultBranch = branch.name

@@ -4,6 +4,7 @@ struct HomePage: View {
     @Environment(Store.self) private var store
     @State private var reorder = Reorder()
     @State private var wide = false
+    @State private var deeds: [Deed] = []
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -55,10 +56,17 @@ struct HomePage: View {
                 let layout = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 37)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
                 layout { work; if !wide { Line() }; unread }.overlay { if wide { Line(vertical: true).padding(.vertical, -24) } }
                 Loaded("year", every: { _ in 1800 }, quiet: true) { try await store.github().year() } content: { year in
-                    if year.total > 0 { VStack(alignment: .leading, spacing: 24) { Line(); YearView(year: year) } }
+                    // Not before what is above it, which would push it down.
+                    if year.total > 0, settled { VStack(alignment: .leading, spacing: 24) { Line(); YearView(year: year) } }
                 }
             }
             .onGeometryChange(for: Bool.self) { $0.size.width > 880 } action: { wide = $0 }
+            .background {
+                // Asked for at once, although its place depends on how long the lists are.
+                Loaded("activity", every: { _ in 300 }, quiet: true) { try await store.github().activity(of: store.account.name ?? "") } content: { found in
+                    Color.clear.onChange(of: found, initial: true) { withAnimation(.smooth(duration: 0.25)) { deeds = found } }
+                }
+            }
             .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 30)
             .frame(maxWidth: 1240).frame(maxWidth: .infinity)
         }
@@ -80,7 +88,7 @@ struct HomePage: View {
             section("Your pull requests") {
                 if store.mine.items.isEmpty { note(store.listsLoaded ? "None open" : "Loading") } else { rows(store.mine, \.mine) }
             }
-            if store.listsLoaded, wide, spare <= 0 { activity(rows: min(5, max(3, -spare))) }
+            if settled, wide, spare <= 0 { activity(rows: min(5, max(3, -spare))) }
             // With nothing of yours open, the places you were last are the likeliest next stop.
             if showsRecent {
                 Line()
@@ -98,20 +106,20 @@ struct HomePage: View {
         }
     }
 
+    /// Whether the lists are as long as they will be. "Recently pushed" can still come when nothing of yours is open.
+    private var settled: Bool { store.listsLoaded && (store.reposLoaded || !store.mine.items.isEmpty) }
     private var showsRecent: Bool { store.listsLoaded && store.mine.items.isEmpty && !store.recent.isEmpty }
     /// How many rows longer your work is than the unread ones beside it. What you did lately goes below the shorter of the two,
     /// and last when everything is in one column.
     private var spare: Int { store.waiting.count + store.mine.count + (showsRecent ? store.recent.count : 0) - min(store.unread.count, 6) }
-    private func activity(rows: Int) -> some View {
-        Loaded("activity", every: { _ in 300 }, quiet: true) { try await store.github().activity() } content: { deeds in
-            if !deeds.isEmpty { VStack(alignment: .leading, spacing: 20) { Line(); section("Latest activity") { ForEach(deeds.prefix(rows)) { DeedRow(deed: $0) } } } }
-        }
+    @ViewBuilder private func activity(rows: Int) -> some View {
+        if !deeds.isEmpty { VStack(alignment: .leading, spacing: 20) { Line(); section("Latest activity") { ForEach(deeds.prefix(rows)) { DeedRow(deed: $0) } } } }
     }
 
     private var unread: some View {
         VStack(alignment: .leading, spacing: 20) {
             unreadOnes
-            if store.listsLoaded, !wide || spare > 0 { activity(rows: wide ? min(8, max(3, spare + 1)) : 5) }
+            if settled, !wide || spare > 0 { activity(rows: wide ? min(8, max(3, spare + 1)) : 5) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -157,6 +165,7 @@ struct PinTile: View {
                             Text(store.cardTitle(repo)).font(.strong13).foregroundStyle(Palette.mist).lineLimit(1).truncationMode(.middle)
                             RepoMarks(repo: repo)
                         }
+                        if !editing { Stars(repo: repo) }
                         if repo.pullRequests > 0, !editing {
                             HStack(spacing: 3) { PullRequestGlyph().scaleEffect(0.85); Text(repo.pullRequests, format: .number.notation(.compactName)).monospacedDigit() }
                                 .fixedSize().accessibilityElement().accessibilityLabel("\(repo.pullRequests) open pull requests")

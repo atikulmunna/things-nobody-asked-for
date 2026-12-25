@@ -150,40 +150,40 @@ enum DemoFeed {
                        "robin-halvard/harbor-cam", "robin-halvard/gpx-tidy"]
 
     static func repos(_ now: Date) -> [Repo] {
-        func repo(_ id: String, _ about: String?, _ language: String, pushed ago: Double, isPrivate: Bool = false, parent: String? = nil) -> Repo {
+        func repo(_ id: String, _ about: String?, _ language: String, pushed ago: Double, isPrivate: Bool = false, parent: String? = nil, stars: Int = 0) -> Repo {
             let open = threads.filter { $0.repo == id && ($0.state == .open || $0.state == .draft) }
-            return Repo(id: id, about: about, language: language, isPrivate: isPrivate, canWrite: true, pushed: now - ago, parent: parent, commit: runs(now)[id]?.title, defaultBranch: "main",
-                        pullRequests: open.count { $0.isPullRequest }, issues: open.count { !$0.isPullRequest }, checked: true, ownerIsOrganization: ["northwind", "openshore-data"].contains(id.split(separator: "/")[0]))
+            return Repo(id: id, about: about, language: language, isPrivate: isPrivate, canWrite: true, canManage: id.hasPrefix(you + "/"), pushed: now - ago, parent: parent, commit: runs(now)[id]?.title, defaultBranch: "main",
+                        pullRequests: open.count { $0.isPullRequest }, issues: open.count { !$0.isPullRequest }, stars: stars, checked: true, ownerIsOrganization: ["northwind", "openshore-data"].contains(id.split(separator: "/")[0]))
         }
         return [
-            repo("robin-halvard/tidepool", "Tides and weather in a small desktop widget", "Swift", pushed: 30),
-            repo("robin-halvard/harbor-cam", "Time-lapse camera for a Raspberry Pi and a view of the sea", "Rust", pushed: 2_400),
-            repo("robin-halvard/gpx-tidy", "Cleans up GPS tracks before you share them", "Python", pushed: 5_800),
-            repo("robin-halvard/field-notes", "My site: walks, birds and the odd recipe", "HTML", pushed: 11_000),
-            repo("robin-halvard/kite-forecast", "Is there enough wind after work?", "TypeScript", pushed: 86_000),
-            repo("robin-halvard/knots", "Forty knots, drawn step by step, without a connection", "Kotlin", pushed: 240_000),
+            repo("robin-halvard/tidepool", "Tides and weather in a small desktop widget", "Swift", pushed: 30, stars: 1284),
+            repo("robin-halvard/harbor-cam", "Time-lapse camera for a Raspberry Pi and a view of the sea", "Rust", pushed: 2_400, stars: 312),
+            repo("robin-halvard/gpx-tidy", "Cleans up GPS tracks before you share them", "Python", pushed: 5_800, stars: 96),
+            repo("robin-halvard/field-notes", "My site: walks, birds and the odd recipe", "HTML", pushed: 11_000, stars: 7),
+            repo("robin-halvard/kite-forecast", "Is there enough wind after work?", "TypeScript", pushed: 86_000, stars: 41),
+            repo("robin-halvard/knots", "Forty knots, drawn step by step, without a connection", "Kotlin", pushed: 240_000, stars: 228),
             repo("robin-halvard/dotfiles", "Shell, editor and Git settings", "Shell", pushed: 310_000),
             repo("robin-halvard/inkwell", "A journal that never leaves the Mac", "Swift", pushed: 400_000, isPrivate: true),
-            repo("robin-halvard/birdsong", "Guesses which bird that was, from ten seconds of sound", "Python", pushed: 620_000),
+            repo("robin-halvard/birdsong", "Guesses which bird that was, from ten seconds of sound", "Python", pushed: 620_000, stars: 640),
             repo("robin-halvard/pocket-ferry", "When does the last ferry leave?", "Swift", pushed: 1_100_000),
-            repo("robin-halvard/sourdough", "Hydration calculator and a log of the starter", "JavaScript", pushed: 1_900_000),
-            repo("robin-halvard/tiny-synth", "A synthesizer in 400 lines", "C", pushed: 4_700_000),
+            repo("robin-halvard/sourdough", "Hydration calculator and a log of the starter", "JavaScript", pushed: 1_900_000, stars: 18),
+            repo("robin-halvard/tiny-synth", "A synthesizer in 400 lines", "C", pushed: 4_700_000, stars: 2310),
             repo("robin-halvard/tide-tables", "Tide predictions for 2,400 harbours, free to use", "Python", pushed: 2_600_000, parent: "openshore-data/tide-tables"),
             repo("robin-halvard/boat-budget", "What the boat really costs", "Python", pushed: 3_300_000, isPrivate: true),
             repo("robin-halvard/stargazer", "Tonight's sky from your own coordinates", "C++", pushed: 6_100_000, parent: "lena-stormberg/stargazer"),
             repo("robin-halvard/advent-of-code", "A bit late every day", "Rust", pushed: 9_800_000),
-            repo("northwind/atlas-api", "Routing and map tiles service", "Go", pushed: 90),
-            repo("northwind/storefront", "Customer web shop", "TypeScript", pushed: 240),
+            repo("northwind/atlas-api", "Routing and map tiles service", "Go", pushed: 90, stars: 3870),
+            repo("northwind/storefront", "Customer web shop", "TypeScript", pushed: 240, stars: 54),
             repo("northwind/ledger", "Double-entry bookkeeping", "Swift", pushed: 1_500, isPrivate: true),
             repo("northwind/mobile", "The courier app: parcels, routes and signatures", "Kotlin", pushed: 3_100, isPrivate: true),
-            repo("northwind/search-index", "Finds products while you type", "Rust", pushed: 7_200),
+            repo("northwind/search-index", "Finds products while you type", "Rust", pushed: 7_200, stars: 419),
             repo("northwind/runbooks", "What to do when something breaks at night", "Markdown", pushed: 20_000),
-            repo("northwind/design-tokens", "Colors, type and spacing for every Northwind product", "CSS", pushed: 60_000),
+            repo("northwind/design-tokens", "Colors, type and spacing for every Northwind product", "CSS", pushed: 60_000, stars: 133),
             repo("northwind/tidepool", "Tides and weather in a small desktop widget", "Swift", pushed: 90_000, parent: "robin-halvard/tidepool"),
             repo("northwind/infra", "Servers, networks and who may touch them", "HCL", pushed: 170_000, isPrivate: true),
-            repo("openshore-data/tide-tables", "Tide predictions for 2,400 harbours, free to use", "Python", pushed: 13_000),
-            repo("openshore-data/harbor-map", "Depths, moorings and fuel on one chart", "TypeScript", pushed: 300_000),
-            repo("lena-stormberg/stargazer", "Tonight's sky from your own coordinates", "C++", pushed: 700_000),
+            repo("openshore-data/tide-tables", "Tide predictions for 2,400 harbours, free to use", "Python", pushed: 13_000, stars: 905),
+            repo("openshore-data/harbor-map", "Depths, moorings and fuel on one chart", "TypeScript", pushed: 300_000, stars: 276),
+            repo("lena-stormberg/stargazer", "Tonight's sky from your own coordinates", "C++", pushed: 700_000, stars: 1560),
         ]
     }
 

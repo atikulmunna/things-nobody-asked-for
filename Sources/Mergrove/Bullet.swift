@@ -23,13 +23,13 @@ struct Bullet: View {
     static func color(_ id: String, in store: Store) -> Color {
         let repo = store.repos[id]
         if repo?.parent != nil { return Palette.pink }
-        if store.kind(id) == .yours { return repo?.isPrivate == true ? Palette.amber : Palette.teal }
+        if store.kind(id) == .yours { return repo.map { $0.isPrivate ? Palette.amber : Palette.teal } ?? Palette.lichen }
         return store.sharedOrder.contains(id) ? Palette.blue : Palette.lichen
     }
     private var meaning: String {
         let repo = store.repos[id], fork = repo?.parent.map { "fork of \($0)" }
         return switch store.kind(id) {
-        case .yours: "Your \(repo?.isPrivate == true ? "private" : "public") \(fork ?? "repository")"
+        case .yours: "Your \(repo.map { $0.isPrivate ? "private " : "public " } ?? "")\(fork ?? "repository")"
         case .theirs: store.sharedOrder.contains(id) ? "Shared with you\(fork.map { ", a \($0)" } ?? "")" : "Someone else's repository"
         case .copy: "Someone's copy of your repository"
         }
@@ -46,5 +46,18 @@ struct RepoMarks: View {
             Image(systemName: "building.2.fill").font(.system(size: size)).foregroundStyle(Palette.lichen).help("\(repo.owner) is an organization").accessibilityLabel("Organization")
         }
         if repo.isPrivate { Image(systemName: "lock.fill").font(.system(size: size)).foregroundStyle(Palette.lichen).accessibilityLabel("Private") }
+    }
+}
+
+/// How many people starred it. Nothing where nobody has.
+struct Stars: View {
+    let repo: Repo
+    var size: CGFloat = 9.5
+    var body: some View {
+        if repo.stars > 0 {
+            HStack(spacing: 3) { Image(systemName: "star").font(.system(size: size, weight: .medium)); Text(repo.stars, format: .number.notation(.compactName)).font(.small).monospacedDigit() }
+                .foregroundStyle(Palette.lichen).fixedSize().help("\(repo.stars.formatted()) star\(repo.stars == 1 ? "" : "s")")
+                .accessibilityElement().accessibilityLabel("\(repo.stars.formatted()) star\(repo.stars == 1 ? "" : "s")")
+        }
     }
 }

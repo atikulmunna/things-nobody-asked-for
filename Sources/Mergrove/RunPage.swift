@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// A run's jobs and steps on the left, the chosen job's log on the right.
+/// A run's jobs and steps on the left, the log of the chosen one on the right.
 struct RunPage: View {
     @Environment(Store.self) private var store
     let repo: String, id: Int
     @State private var picked: Int?
+    /// A step of the chosen job, to see only what that one printed.
+    @State private var step: Int?
     @State private var restarting = false
     @State private var problem: String?
 
@@ -25,7 +27,7 @@ struct RunPage: View {
                     }
                     .frame(width: 330)
                     Line(vertical: true)
-                    Group { if let job { log(job) } else { Empty(text: "This run has no jobs yet") } }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    Group { if let job { log(job, step) } else { Empty(text: "This run has no jobs yet") } }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
             }
         }
@@ -67,26 +69,27 @@ struct RunPage: View {
 
     private func job(_ job: Job, chosen: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Row(selected: chosen, height: 36) { withAnimation(.snappy(duration: 0.24)) { picked = job.id } } content: {
+            Row(selected: chosen && step == nil, height: 36) { withAnimation(.snappy(duration: 0.24)) { picked = job.id; step = nil } } content: {
                 Ring([Arc(phase: job.phase, progress: job.phase == .skipped ? 0 : job.progress)], size: 16)
                 Text(job.name).foregroundStyle(job.phase == .skipped ? Palette.lichen : Palette.mist).lineLimit(1)
                 Spacer(minLength: 8)
                 time(job.phase, job.started, job.finished)
             }
             if chosen, !job.steps.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 0) {
                     ForEach(job.steps.filter { $0.phase != .skipped }) { step in
-                        HStack(spacing: 9) {
+                        // A second click shows the whole log again.
+                        Row(selected: self.step == step.id, height: 25, radius: 7) { picked = job.id; self.step = self.step == step.id ? nil : step.id } content: {
                             Circle().fill(step.phase == .failed ? Palette.red : step.phase.isActive ? (step.phase == .running ? Palette.blue : Palette.track) : Palette.lichen.opacity(0.6))
                                 .frame(width: 5, height: 5).accessibilityLabel(step.phase.spoken)
-                            Text(step.name).foregroundStyle(step.phase == .failed ? Palette.red : step.phase == .running ? Palette.mist : Palette.lichen).lineLimit(1)
+                            Text(step.name).foregroundStyle(step.phase == .failed ? Palette.red : step.phase == .running || self.step == step.id ? Palette.mist : Palette.lichen).lineLimit(1)
                             Spacer(minLength: 8)
                             time(step.phase, step.started, step.finished)
                         }
                         .font(.small)
                     }
                 }
-                .padding(.leading, 18).padding(.trailing, 12).padding(.vertical, 10)
+                .padding(.leading, 6).padding(.vertical, 6)
             }
         }
     }
@@ -99,28 +102,13 @@ struct RunPage: View {
         .font(.small).foregroundStyle(Palette.lichen).monospacedDigit()
     }
 
-    @ViewBuilder private func log(_ job: Job) -> some View {
+    @ViewBuilder private func log(_ job: Job, _ step: Int?) -> some View {
         if job.phase.isActive { Empty(text: "GitHub shares a job's log once the job has finished") }
         else if job.phase == .skipped { Empty(text: "This job was skipped") }
         else {
-            Loaded("log/\(repo)/\(job.id)") { try await store.github().logLines(repo, job: job.id) } content: { TextPane(lines: $0, findError: job.phase == .failed) }
-        }
-    }
-}
-
-struct ReleasePage: View {
-    @Environment(Store.self) private var store
-    let repo: String, id: Int
-    var body: some View {
-        Loaded("release/\(repo)/\(id)") { try await store.github().release(repo, id) } content: { release in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(release.name.flatMap { $0.isEmpty ? nil : $0 } ?? release.tagName).font(.pageTitle).foregroundStyle(Palette.mist)
-                    Text("\(repo.repoName) \(release.tagName)\(release.publishedAt.map { ", released \(Format.ago($0))" } ?? "")").font(.small).foregroundStyle(Palette.lichen)
-                    Line().padding(.vertical, 10)
-                    MarkdownView(source: release.body ?? "", repo: repo)
-                }
-                .padding(30).frame(maxWidth: 900, alignment: .leading).frame(maxWidth: .infinity)
+            Loaded("log/\(repo)/\(job.id)") { try await store.github().log(repo, of: job) } content: { log in
+                let lines = log.lines(of: step)
+                if lines.isEmpty { Empty(text: step == nil ? "This job printed nothing" : "This step printed nothing") } else { TextPane(lines: lines, findError: job.phase == .failed) }
             }
         }
     }

@@ -15,6 +15,9 @@ enum Change: Equatable, Sendable {
     case merge(String, Int, MergeMethod, head: String)
     case setOpen(String, Int, isPullRequest: Bool, Bool)
     case rerunFailed(String, Int)
+    case invite(String, String, role: String)
+    case cancelInvitation(String, Int)
+    case removeCollaborator(String, String)
 
     var call: (method: String, path: String, body: [String: any Sendable]) {
         switch self {
@@ -25,6 +28,9 @@ enum Change: Equatable, Sendable {
         case .setOpen(let repo, let number, let isPullRequest, let open):
             ("PATCH", "repos/\(repo)/\(isPullRequest ? "pulls" : "issues")/\(number)", ["state": open ? "open" : "closed"])
         case .rerunFailed(let repo, let run): ("POST", "repos/\(repo)/actions/runs/\(run)/rerun-failed-jobs", [:])
+        case .invite(let repo, let login, let role): ("PUT", "repos/\(repo)/collaborators/\(GitHubClient.escape(login))", ["permission": role])
+        case .cancelInvitation(let repo, let id): ("DELETE", "repos/\(repo)/invitations/\(id)", [:])
+        case .removeCollaborator(let repo, let login): ("DELETE", "repos/\(repo)/collaborators/\(GitHubClient.escape(login))", [:])
         }
     }
 }

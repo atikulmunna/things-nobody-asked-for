@@ -5,7 +5,7 @@ import Testing
 
 /// Stands in for GitHub: keeps what was sent and answers as told. Nothing here reaches the network.
 final class FakeGitHub: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var sent: [(line: String, body: String, login: String?)] = []
+    nonisolated(unsafe) static var sent: [(line: String, body: String, login: String?, accept: String?)] = []
     nonisolated(unsafe) static var answer: (code: Int, body: String)? = (200, "{}")
     /// Decides by address and login, for tests that ask more than one thing.
     nonisolated(unsafe) static var route: ((_ line: String, _ body: String, _ login: String?) -> (code: Int, body: String)?)?
@@ -25,7 +25,7 @@ final class FakeGitHub: URLProtocol, @unchecked Sendable {
             var part = [UInt8](repeating: 0, count: 4096)
             while case let n = stream.read(&part, maxLength: part.count), n > 0 { body.append(contentsOf: part[..<n]) }
         }
-        Self.sent.append(("\(request.httpMethod ?? "") \(request.url!.absoluteString)", String(decoding: body, as: UTF8.self), request.value(forHTTPHeaderField: "Authorization")))
+        Self.sent.append(("\(request.httpMethod ?? "") \(request.url!.absoluteString)", String(decoding: body, as: UTF8.self), request.value(forHTTPHeaderField: "Authorization"), request.value(forHTTPHeaderField: "Accept")))
         let last = Self.sent.last!
         guard let answer = Self.route.map({ $0(last.line, last.body, last.login) }) ?? Self.answer else { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: answer.code, httpVersion: nil, headerFields: Self.headers.merging(answer.code == 302 ? Self.place.map { ["Location": $0] } ?? [:] : [:]) { $1 })!, cacheStoragePolicy: .notAllowed)

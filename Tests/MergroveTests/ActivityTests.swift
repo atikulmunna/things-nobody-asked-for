@@ -64,12 +64,23 @@ extension OneAtATime { @MainActor @Suite(.serialized) struct ActivityPageTests {
         config.protocolClasses = [FakeGitHub.self]
         store = Store(environment: ["MERGROVE_PINS": "a/b"], client: GitHubClient(token: "test", config: config))
     }
-    @Test func yourNameAndTheTitlesComeFirst() async throws {
+    @Test func titlesComeFromTheirOwnQuestion() async throws {
         FakeGitHub.route = { line, _, _ in
             line.contains("/users/me/events") ? (200, "[\(ActivityTests.event("PullRequestEvent", "a/b", "20T10:00", #"{"action":"opened","pull_request":{"number":7}}"#))]")
-                : (200, #"{"data":{"viewer":{"login":"me","pullRequests":{"nodes":[{"number":7,"title":"Round once","repository":{"nameWithOwner":"a/b"}}]}}}}"#)
+                : (200, #"{"data":{"viewer":{"pullRequests":{"nodes":[{"number":7,"title":"Round once","repository":{"nameWithOwner":"a/b"}}]}}}}"#)
         }
-        #expect(try await store.github().activity().map(\.text) == ["Opened Round once"] && FakeGitHub.sent.count == 2)
+        #expect(try await store.github().activity(of: "me").map(\.text) == ["Opened Round once"] && FakeGitHub.sent.count == 2)
+    }
+    @Test func aYearWithoutPrivateWorkSaysSo() async throws {
+        let year = #"{"data":{"viewer":{"contributionsCollection":{"contributionCalendar":{"weeks":[]},"commitContributionsByRepository":[]}}}}"#
+        FakeGitHub.route = { _, _, _ in (200, year) }; defer { FakeGitHub.headers = [:] }
+        for (scopes, missing) in [("gist, read:org, repo", true), ("read:org, read:user, repo", false), ("repo, user", false), (nil, false)] as [(String?, Bool)] {
+            FakeGitHub.headers = scopes.map { ["X-OAuth-Scopes": $0] } ?? [:]
+            let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [FakeGitHub.self]
+            #expect(try await GitHubClient(token: "test", config: config).year().isPublicOnly == missing, "\(scopes ?? "nothing said")")
+        }
+        #expect(GitHubSignIn.access.split(separator: " ").contains("read:user"))
+        #expect(Palette.languages.count == 5 && Set(Palette.languages + Palette.ranks).count == 10)
     }
     @Test func theYearFillsEveryWindow() {
         // From the narrowest window to the widest the page gets.

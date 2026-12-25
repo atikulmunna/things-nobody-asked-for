@@ -26,7 +26,11 @@ enum DemoPages {
         case "thread": return Int(rest).flatMap { DemoFeed.thread(repo, $0) }.map { detail($0, now) }
         case "files": return changes["\(repo)#\(rest)"].map(files)
         case "commit": return commit(repo, rest, now)
-        case "release": return releases["\(repo)/\(rest)"].map { API.Release(name: $0.name, tagName: $0.tag, body: $0.text, publishedAt: now - 90_000, author: nil) }
+        case "release": return Int(rest).flatMap { DemoPeople.page(repo, $0, now) }
+        case "releases": return listing(DemoPeople.releases.filter { $0.repo == repo }.map { DemoPeople.summary($0, now) })
+        case "contributors": return listing(DemoPeople.contributors(repo, now))
+        case "access": return DemoPeople.access(repo, now)
+        case "about": return DemoPeople.about(repo, now)
         case "place": return (ref: place[0], path: path)
         case "folder": return folder(repo, path)
         case "file": return sources(repo)[path].flatMap(\.self).map { CodeFile(Data($0.utf8), path: path) }
@@ -64,13 +68,20 @@ enum DemoPages {
     /// The step that fails when something does.
     private static func breaking(_ plan: [DemoRun.Plan]) -> String { plan.flatMap(\.steps).map(\.0).first { $0 == "Integration tests" || $0 == "Browser tests" } ?? "Build pages" }
 
-    private static func log(_ repo: String, job id: Int, live: Run?) -> [LogText.Line]? {
+    private static func log(_ repo: String, job id: Int, live: Run?) -> JobLog? {
         guard let job = runs(repo, live: live).first(where: { $0.id == id / 100 })?.jobs.first(where: { $0.id == id }) else { return nil }
         let language = DemoFeed.repos(.now).first { $0.id == repo }?.language ?? ""
+        var lines: [LogText.Line] = [], parts: [Int: Range<Int>] = [:]
         var text = "Current runner version: '2.331.0'\n##[group]Operating system\nmacOS 26.2 (25C56), arm64\nImage: macos-26, version 20261215.0114\n##[endgroup]\n"
-        for step in job.steps where step.phase != .skipped { text += DemoLogs.step(step.name, language, repo: repo, failed: step.phase == .failed) + "\n" }
-        if job.failedStep != nil { text += "##[error]Process completed with exit code 1.\n" }
-        return LogText.parse(text + "Cleaning up orphan processes")
+        let ran = job.steps.filter { $0.phase != .skipped }
+        for step in ran {
+            text += DemoLogs.step(step.name, language, repo: repo, failed: step.phase == .failed) + "\n"
+            if step.phase == .failed { text += "##[error]Process completed with exit code 1.\n" }
+            if step.id == ran.last?.id { text += "Cleaning up orphan processes" }
+            let start = lines.count
+            lines += LogText.parse(text); parts[step.id] = start..<lines.count; text = ""
+        }
+        return JobLog(lines: lines, parts: parts)
     }
 
     // MARK: Conversations
@@ -236,29 +247,4 @@ enum DemoPages {
         files["README.md"] = readme(repo); files["LICENSE"] = "MIT License\n\nCopyright (c) 2026 the people of \(repo.repoName)\n"
         return files
     }
-    private static let releases: [String: (name: String, tag: String, text: String)] = [
-        "northwind/atlas-api/34": ("Atlas 3.4", "v3.4.0", """
-            Faster maps, and routes that know about stairs.
-
-            ## New
-
-            - **Stairs and ramps**: walking routes can avoid stairs. Send `"avoid": ["stairs"]`.
-            - **Sharper tiles** for screens with a high resolution, with `@2x` at the end of the address.
-            - A health check at `/v2/health` for your load balancer.
-
-            ## Fixed
-
-            - Routes across the date line went the long way around (#389)
-            - Tiles at the North Pole were empty (#392)
-
-            ## Before you update
-
-            Requests without a key now get a 401 instead of a 403.
-
-            | | 3.3 | 3.4 |
-            |---|---:|---:|
-            | A tile | 58 ms | 41 ms |
-            | A route through town | 130 ms | 95 ms |
-            """),
-    ]
 }

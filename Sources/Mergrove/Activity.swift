@@ -21,6 +21,8 @@ struct Year: Equatable, Sendable {
     let longest: Streak, current: Int, languages: [Language]
     /// The contributions of the twelve months before.
     let before: Int?
+    /// GitHub left your private repositories out, because the login may not see your profile.
+    var isPublicOnly = false
 
     /// `places` are all of them, the most used one first.
     init(weeks: [[Day]], places: [Place], before: Int? = nil) {
@@ -99,16 +101,16 @@ extension API {
         history(first:100,after:$c,author:{id:$i},since:$s){pageInfo{hasNextPage endCursor} nodes{authoredDate}}}}}}}
         """
 
-    /// Who you are, and the titles of your latest pull requests, which GitHub leaves out of the events.
+    /// The titles of your latest pull requests, which GitHub leaves out of the events.
     struct TitlesAnswer: Decodable, Sendable {
-        struct Viewer: Decodable, Sendable { let login: String, pullRequests: List }
+        struct Viewer: Decodable, Sendable { let pullRequests: List }
         struct List: Decodable, Sendable { let nodes: [Pull] }
         struct Pull: Decodable, Sendable { let number: Int, title: String, repository: Repository }
         struct Repository: Decodable, Sendable { let nameWithOwner: String }
         let viewer: Viewer
     }
     static let titles = """
-        query{viewer{login pullRequests(first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title repository{nameWithOwner}}}}}
+        query{viewer{pullRequests(first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title repository{nameWithOwner}}}}}
         """
 
     struct Doing: Decodable, Sendable {
@@ -176,7 +178,9 @@ extension GitHubClient {
     nonisolated func year() async throws -> Year {
         let year = 365 * 86_400.0
         let answer: API.YearAnswer = try await query(API.year, ["a": (Date.now - 2 * year).ISO8601Format(), "b": (Date.now - year).ISO8601Format()])
-        return answer.model
+        var model = answer.model
+        model.isPublicOnly = await !countsPrivateWork
+        return model
     }
     /// Your commits of the last twelve months by the hour of the day on this Mac's clock, from the twenty repositories with most of them.
     nonisolated func hours(calendar: Calendar = .current) async throws -> [Int] {
@@ -202,9 +206,10 @@ extension GitHubClient {
             return try await group.reduce(into: Array(repeating: 0, count: 24)) { hours, times in for time in times { hours[calendar.component(.hour, from: time)] += 1 } }
         }
     }
-    nonisolated func activity() async throws -> [Deed] {
-        let known: API.TitlesAnswer = try await query(API.titles)
-        let titles = Dictionary(known.viewer.pullRequests.nodes.map { ("\($0.repository.nameWithOwner)#\($0.number)", $0.title) }) { first, _ in first }
-        return API.deeds(try await get("users/\(known.viewer.login)/events?per_page=100"), titles: titles)
+    nonisolated func activity(of login: String) async throws -> [Deed] {
+        async let events: [API.Doing] = get("users/\(login)/events?per_page=100")
+        async let known: API.TitlesAnswer = query(API.titles)
+        let titles = Dictionary(try await known.viewer.pullRequests.nodes.map { ("\($0.repository.nameWithOwner)#\($0.number)", $0.title) }) { first, _ in first }
+        return API.deeds(try await events, titles: titles)
     }
 }

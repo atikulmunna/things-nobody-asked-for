@@ -39,7 +39,7 @@ struct BulletTests {
 
 @Suite struct TabIconTests {
     @Test func everySymbolExists() {
-        for icon in [TabIcon.readme, .issues, .runs, .code, .talk, .checks] {
+        for icon in [TabIcon.readme, .issues, .runs, .code, .releases, .people, .talk, .checks] {
             #expect(NSImage(systemSymbolName: icon.symbol, accessibilityDescription: nil) != nil, "\(icon)")
         }
     }

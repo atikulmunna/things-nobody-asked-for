@@ -20,14 +20,18 @@ struct WelcomePage: View {
 
     private var start: some View {
         VStack(spacing: 0) {
-            Text("Sign in to Mergrove").font(.pageTitle).foregroundStyle(Palette.mist)
-            Text("Your repositories, reviews and workflow runs in one place").font(.body13).foregroundStyle(Palette.lichen).padding(.top, 6)
+            Text(store.ready ? "Include your private work" : "Sign in to Mergrove").font(.pageTitle).foregroundStyle(Palette.mist)
+            Text(store.ready ? "GitHub counts it once you allow Mergrove to read your profile" : "Your repositories, reviews and workflow runs in one place").font(.body13).foregroundStyle(Palette.lichen).padding(.top, 6)
             if let note { Text(note).font(.small).foregroundStyle(Palette.red).textSelection(.enabled).padding(.top, 14) }
             if store.account.canSignIn {
                 Button(store.account.signingIn == .asking ? "Asking GitHub" : "Sign in with GitHub") { store.account.signIn() }
                     .buttonStyle(Solid(primary: true)).keyboardShortcut(.defaultAction).disabled(store.account.signingIn == .asking).padding(.top, 22)
-                Button("Use GitHub's command line tool") { store.account.useTool() }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.lichen).padding(.top, 14)
-                    .help("For when you already use gh in Terminal")
+                if store.ready {
+                    Button("Not now") { store.account.cancelSignIn() }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.lichen).keyboardShortcut(.cancelAction).padding(.top, 14)
+                } else {
+                    Button("Use GitHub's command line tool") { store.account.useTool() }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.lichen).padding(.top, 14)
+                        .help("For when you already use gh in Terminal")
+                }
             } else if store.account.access == Account.Access.none {
                 Button("Use GitHub's command line tool") { store.account.useTool() }.buttonStyle(Solid(primary: true)).keyboardShortcut(.defaultAction).padding(.top, 22)
             }

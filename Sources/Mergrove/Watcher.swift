@@ -44,8 +44,9 @@ final class Watcher {
         guard store.ready, !Task.isCancelled else { return }
         async let runs: Void = watchRuns()
         async let details: Void = watchDetails()
+        async let list: Void = watchList()
         async let inbox: Void = watchInbox()
-        _ = await (runs, details, inbox)
+        _ = await (runs, details, list, inbox)
     }
 
     private func connect() async {
@@ -56,7 +57,7 @@ final class Watcher {
                 let client: GitHubClient
                 if let made { client = made } else { client = try await account.client() }
                 made = client
-                try await self.loadList(client)
+                try await self.open(client)
                 self.store.connected(client)
             }
             guard !Task.isCancelled, !store.ready else { return }
@@ -68,6 +69,17 @@ final class Watcher {
             try? await Task.sleep(for: .seconds(5))
         }
         if !Task.isCancelled, !store.ready { account.tried(nil) }
+    }
+
+    /// With pins from last time Home can open right away, and the long lists come while you look at it.
+    private func open(_ client: GitHubClient) async throws {
+        let began = store.account.session
+        if let pins = store.savedPins {
+            let answer = try await client.opening(pins)
+            guard store.account.session == began else { throw CancellationError() }
+            if store.open(answer, pins: pins) { refreshList = true; return }
+        }
+        try await loadList(client)
     }
 
     /// Runs one piece of work, keeping what is already on screen if GitHub can't answer.
@@ -113,11 +125,13 @@ final class Watcher {
             store.take(store.repos[id]?.run, of: id)
             return
         }
+        // Just pinned, or somebody else's pin: which run matters depends on the main branch.
+        if store.repos[id]?.defaultBranch == nil, store.repos[id]?.checked != true, let found = try? await client.opening([id]) { store.take(found.nodes) }
         let before = store.repos[id]?.run
         var run: Run?
         if let chosen = API.pick(answer.workflowRuns, defaultBranch: store.repos[id]?.defaultBranch) {
             let unchanged = before?.id == chosen.id && before?.phase == chosen.phase && !chosen.phase.isActive
-            run = unchanged ? before : chosen.model(jobs: try await client.jobs(id, chosen.id), typical: await client.usualLength(id, chosen.workflowId))
+            run = unchanged ? before : chosen.model(jobs: try await client.jobs(id, chosen.id), typical: chosen.phase.isActive ? await client.usualLength(id, chosen.workflowId) : nil)
         }
         store.take(run, of: id)
         store.announce(id, ended(in: answer.workflowRuns, of: id))
@@ -143,17 +157,23 @@ final class Watcher {
     // MARK: Lists
 
     private func watchDetails() async {
-        var lastDetails = Date.distantPast, lastList = Date.now, detailsFailed = false, listFailed = false
+        var last = Date.distantPast, failed = false
         while !Task.isCancelled {
-            if refreshDetails || Date.now.timeIntervalSince(lastDetails) > patience(visible ? 60 : 300, failed: detailsFailed) {
+            if refreshDetails || Date.now.timeIntervalSince(last) > patience(visible ? 60 : 300, failed: failed) {
                 refreshDetails = false
-                lastDetails = .now
-                detailsFailed = await !attempt(.details) { try await self.loadDetails() }
+                last = .now
+                failed = await !attempt(.details) { try await self.loadDetails() }
             }
-            if refreshList || Date.now.timeIntervalSince(lastList) > patience(600, failed: listFailed), let client = store.client {
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+    private func watchList() async {
+        var last = Date.now, failed = false
+        while !Task.isCancelled {
+            if refreshList || Date.now.timeIntervalSince(last) > patience(600, failed: failed), let client = store.client {
                 refreshList = false
-                lastList = .now
-                listFailed = await !attempt(.list) { try await self.loadList(client) }
+                last = .now
+                failed = await !attempt(.list) { try await self.loadList(client) }
             }
             try? await Task.sleep(for: .seconds(1))
         }

@@ -15,8 +15,8 @@ struct GitHubSignIn: Sendable {
     private struct Answer: Decodable { let accessToken: String?, expiresIn: Double?, refreshToken: String?, error: String?, interval: Double? }
 
     static let page = URL(string: "https://github.com/login/device")!
-    /// Repositories with their notifications, the teams that ask for your review, and merging changes to workflows.
-    static let access = "repo read:org workflow"
+    /// Repositories with their notifications, the teams that ask for your review, merging changes to workflows, and your private work in your year.
+    static let access = "repo read:org workflow read:user"
     /// Names the app to GitHub. This isn't a secret, and the app doesn't have one.
     let app: String
     private let session: URLSession

@@ -80,8 +80,8 @@ struct MainView: View {
         @Bindable var store = store
         NavigationStack {
             Group {
-                if store.ready { pages }
-                else if store.account.needsSignIn { WelcomePage() }
+                if store.ready, store.account.signingIn == nil { pages }
+                else if store.ready || store.account.needsSignIn { WelcomePage() }
                 else if let problem = store.problem {
                     ContentUnavailableView("Not connected", systemImage: "link", description: Text(problem.message)).textSelection(.enabled)
                 } else { ProgressView().controlSize(.small) }
@@ -95,7 +95,7 @@ struct MainView: View {
                         Button("Back", systemImage: "chevron.left") { store.back() }.help("Back")
                     }
                 }
-                if store.ready || !store.account.needsSignIn {
+                if store.account.signingIn == nil, store.ready || !store.account.needsSignIn {
                     ToolbarItem(placement: .principal) {
                         Picker("Page", selection: Binding(get: { store.page }, set: { store.show($0) })) {
                             ForEach(Page.allCases, id: \.self) { Text(title($0)).tag($0) }

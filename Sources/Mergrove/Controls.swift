@@ -37,7 +37,7 @@ struct PinButton: View {
 
 /// The small picture in front of a tab's name, the same ones GitHub uses.
 enum TabIcon {
-    case readme, pulls, issues, runs, code, talk, commits, changes, checks
+    case readme, pulls, issues, runs, code, releases, people, talk, commits, changes, checks
     @MainActor @ViewBuilder var view: some View {
         switch self {
         case .pulls: PullRequestGlyph()
@@ -52,6 +52,8 @@ enum TabIcon {
         case .issues: "smallcircle.filled.circle"
         case .runs: "play.circle"
         case .code: "chevron.left.chevron.right"
+        case .releases: "tag"
+        case .people: "person.2"
         case .talk: "bubble.left.and.bubble.right"
         case .checks: "checklist"
         case .pulls, .commits, .changes: ""
@@ -99,6 +101,7 @@ struct Row<Content: View>: View {
     @State private var hovering = false
     var selected = false
     var height: CGFloat? = 40
+    var radius: CGFloat = 10
     let action: () -> Void
     @ViewBuilder let content: Content
 
@@ -106,7 +109,7 @@ struct Row<Content: View>: View {
         Button(action: action) {
             HStack(spacing: 10) { content }
                 .font(.body13).padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
-                .background(selected ? Palette.raised : hovering ? Palette.surface : .clear, in: .rect(cornerRadius: 10))
+                .background(selected ? Palette.raised : hovering ? Palette.surface : .clear, in: .rect(cornerRadius: radius))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

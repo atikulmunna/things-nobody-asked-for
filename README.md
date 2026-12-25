@@ -38,11 +38,15 @@ written in Swift and SwiftUI, dark and quiet, with color only where it tells you
   people's that you have access to. The mark in front of a name says whose it is: a dot for yours, a ring for shared
   with you, a fork for a copy of yours. Its color says what kind: teal for public, amber for private, blue for shared and
   pink for a fork. Repositories of an organization have a small building behind their name. If a team shares a normal
-  account, right-click it in Shared to mark it as an organization.
+  account, right-click it in Shared to mark it as an organization. Behind that you see how many stars it has.
 - **Your part** in shared repositories: your commits, pull requests, and lines added and removed. On the list for each
   of them, and week by week on the repository's own page.
-- **Inside a repository**: the readme, pull requests, issues, workflow runs and code. The button at the right end
-  of the tabs switches the readme and the code to another branch.
+- **Inside a repository**: the readme, pull requests, issues, workflow runs, code, releases and people. The button at
+  the right end of the tabs switches the readme and the code to another branch. Beside the readme are the latest
+  release, who works on it, and its languages.
+- **Releases** with their notes and files, which you can save to your Mac.
+- **People**: everyone who contributed, and who has access. If you manage a repository you can invite somebody and
+  remove them again.
 - **Readmes and comments** are drawn natively, with tables, task lists, images and Mermaid diagrams.
 - **Code** is colored for about 35 languages, in files, diffs and code blocks. Make it bigger or smaller with ⌘+ and ⌘−.
 
@@ -56,7 +60,8 @@ Click **Edit** (⌘E) to drag pins into order or unpin them.
 ### Workflow runs
 
 Jobs and steps with their times, the log of each finished job, and the files the run produced, which you
-can save to your Mac. If something failed, **run the failed jobs again** from here.
+can save to your Mac. Click a step to see only what that one printed. If something failed, **run the failed
+jobs again** from here.
 
 To hear about runs while you're in another app, turn on **Tell Me When Runs Finish** in the Mergrove menu and click
 **Allow** when macOS asks. It covers your pinned repositories and works while Mergrove is open, also when it's
@@ -108,9 +113,10 @@ If an organization's repositories are missing, it may have to approve Mergrove f
   `gh` it's read from the tool and never saved.
 - For the hours you code at, only the 24 numbers are saved on your Mac. Signing out deletes them.
 - GitHub has no narrower permission for private repositories, so signing in asks for access to your
-  repositories, workflows and organization membership. Mergrove changes only what you tell it to:
-  marking notifications as read, comments, merging, closing, reopening and running failed jobs again.
-  Merging, closing and marking everything as read ask first.
+  repositories, workflows and organization membership. It also asks to read your profile, because GitHub
+  leaves private work out of your year without that. Mergrove changes only what you tell it to:
+  marking notifications as read, comments, merging, closing, reopening, running failed jobs again, and inviting and
+  removing collaborators. Merging, closing, removing somebody and marking everything as read ask first.
 - Alerts about finished runs are off until you turn them on. An alert holds the repository, the workflow's name
   and the result. macOS may show it on the lock screen, and keeps it in Notification Center until you clear it,
   turn alerts off or sign out.

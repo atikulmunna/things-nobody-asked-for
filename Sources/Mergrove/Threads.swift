@@ -216,7 +216,6 @@ extension API {
         var id: String { path }
         var isFolder: Bool { type == "dir" }
     }
-    struct Release: Decodable, Sendable { let name: String?, tagName: String, body: String?, publishedAt: Date?, author: Actor? }
 }
 
 extension ReviewState {

@@ -93,6 +93,8 @@ struct Repo: Identifiable, Equatable, Sendable {
     var isPrivate = false
     /// Whether you may merge and run things here.
     var canWrite = false
+    /// Whether you may decide who else has access.
+    var canManage = false
     var pushed: Date?
     /// What this was forked from.
     var parent: String?
@@ -100,6 +102,7 @@ struct Repo: Identifiable, Equatable, Sendable {
     var defaultBranch: String?
     var pullRequests = 0
     var issues = 0
+    var stars = 0
     var run: Run?
     /// False until the first answer about workflow runs, so a pin doesn't claim there are none.
     var checked = false
@@ -133,6 +136,8 @@ enum ThreadState: Equatable, Sendable {
 struct Person: Equatable, Sendable {
     let login: String
     let avatar: URL?
+    /// The profile on the web. Apps have theirs somewhere else.
+    var page: URL? { URL(string: "https://github.com/" + (login.hasSuffix("[bot]") ? "apps/\(login.dropLast(5))" : login)) }
 }
 
 /// An issue or pull request as a row in a list.
@@ -270,7 +275,7 @@ struct InboxItem: Identifiable, Equatable, Sendable {
 
 // MARK: - Places in the app
 
-enum RepoTab: Hashable, Sendable { case readme, pulls, issues, runs, code }
+enum RepoTab: Hashable, Sendable { case readme, pulls, issues, runs, code, releases, people }
 
 enum ThreadPart: Hashable, Sendable { case talk, commits, changes, checks }
 
@@ -291,7 +296,7 @@ enum Route: Hashable, Sendable {
     var web: URL {
         let path = switch self {
         case .repo(let repo, let tab, let ref):
-            repo + (tab == .pulls ? "/pulls" : tab == .issues ? "/issues" : tab == .runs ? "/actions" : ref == "HEAD" ? "" : "/tree/\(GitHubClient.escape(ref))")
+            repo + (tab == .pulls ? "/pulls" : tab == .issues ? "/issues" : tab == .runs ? "/actions" : tab == .releases ? "/releases" : tab == .people ? "/graphs/contributors" : ref == "HEAD" ? "" : "/tree/\(GitHubClient.escape(ref))")
         case .thread(let repo, let number, _): "\(repo)/issues/\(number)"
         case .run(let repo, let id): "\(repo)/actions/runs/\(id)"
         case .commit(let repo, let sha): "\(repo)/commit/\(sha)"
@@ -318,6 +323,8 @@ enum Route: Hashable, Sendable {
             let part = parts.count > 4 ? parts[4] : ""
             if part == "commits", parts.count > 5 { self = .commit(repo, parts[5]); return }
             self = .thread(repo, number, part == "files" || part == "changes" ? .changes : part == "checks" ? .checks : part == "commits" ? .commits : .talk)
+        case "releases" where parts.count == 3: self = .repo(repo, .releases)
+        case "graphs" where parts.count > 3 && parts[3] == "contributors": self = .repo(repo, .people)
         case "commit" where parts.count > 3: self = .commit(repo, parts[3])
         case "actions":
             if parts.count > 4, parts[3] == "runs", let id = Int(parts[4]) { self = .run(repo, id) } else { self = .repo(repo, .runs) }
@@ -360,20 +367,63 @@ enum Format {
 }
 
 /// A job's log without the timestamps, colour codes and group markers meant for GitHub's own page.
+/// What a job printed, all of it or one step's part.
+struct JobLog: Equatable, Sendable {
+    let lines: [LogText.Line]
+    var parts: [Int: Range<Int>] = [:]
+    func lines(of step: Int?) -> [LogText.Line] { step.flatMap { parts[$0] }.map { Array(lines[$0]) } ?? lines }
+}
+
 enum LogText {
-    struct Line: Equatable, Sendable { let text: String; let isError: Bool; let isHeading: Bool }
+    struct Line: Equatable, Sendable {
+        let text: String, isError: Bool, isHeading: Bool
+        /// The second it was written in, as in 20261224101530. Zero when the log doesn't say.
+        var written = 0
+        /// Most steps begin with one of these.
+        fileprivate var opensStep: Bool {
+            isHeading ? text.hasPrefix("Run ") || text.hasPrefix("Checking docker version")
+                : ["Post job cleanup.", "Cleaning up orphan processes", "Evaluate and set ", "Print service container logs", "Stop and remove container"].contains { text.hasPrefix($0) }
+        }
+    }
 
     static func parse(_ raw: String) -> [Line] {
-        raw.replacing(/\u{1B}\[[0-9;?]*[A-Za-z]/, with: "").split(whereSeparator: \.isNewline).compactMap { line in
+        var written = 0
+        return raw.replacing(/\u{1B}\[[0-9;?]*[A-Za-z]/, with: "").split(whereSeparator: \.isNewline).compactMap { line in
             var text = line.drop { $0 == "\u{FEFF}" }
-            if let stamp = text.prefixMatch(of: /\d{4}-\d\d-\d\dT[\d:.]+Z ?/) { text = text[stamp.range.upperBound...] }
+            if let stamp = text.prefixMatch(of: /\d{4}-\d\d-\d\dT[\d:.]+Z ?/) {
+                written = text.utf8.prefix(19).reduce(0) { (48...57).contains($1) ? $0 * 10 + Int($1 - 48) : $0 }
+                text = text[stamp.range.upperBound...]
+            }
             if text.hasPrefix("##[endgroup]") { return nil }
             for (mark, error, heading) in [("##[error]", true, false), ("##[group]", false, true), ("##[section]", false, true),
                                            ("##[warning]", false, false), ("[command]", false, false)] where text.hasPrefix(mark) {
-                return Line(text: String(text.dropFirst(mark.count)), isError: error, isHeading: heading)
+                return Line(text: String(text.dropFirst(mark.count)), isError: error, isHeading: heading, written: written)
             }
-            return Line(text: String(text), isError: false, isHeading: false)
+            return Line(text: String(text), isError: false, isHeading: false, written: written)
         }
+    }
+
+    /// Which lines belong to which step. GitHub sends the log of a job in one piece and tells only the second in which a step began,
+    /// so the line that looks like a beginning decides, if there is one around that time.
+    static func parts(_ lines: [Line], of steps: [Step]) -> [Int: Range<Int>] {
+        guard lines.contains(where: { $0.written > 0 }) else { return [:] }
+        var clock = Calendar(identifier: .gregorian); clock.timeZone = .gmt
+        func second(_ date: Date) -> Int {
+            let now = clock.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+            return [now.month, now.day, now.hour, now.minute, now.second].reduce(now.year ?? 0) { $0 * 100 + ($1 ?? 0) }
+        }
+        var starts: [(step: Int, line: Int)] = [], next = 0
+        for step in steps where step.phase != .skipped {
+            guard let began = step.started else { continue }
+            var start = 0
+            if !starts.isEmpty {
+                let first = lines[next...].firstIndex { $0.written >= second(began) } ?? lines.count, soon = second(began + 2)
+                start = lines[first...].prefix { $0.written < soon }.firstIndex(where: \.opensStep) ?? first
+            }
+            starts.append((step.id, start))
+            next = min(start + 1, lines.count)
+        }
+        return Dictionary(uniqueKeysWithValues: starts.enumerated().map { i, part in (part.step, part.line..<(i + 1 < starts.count ? starts[i + 1].line : lines.count)) })
     }
 }
 
