@@ -7,13 +7,13 @@
 <p align="center">GitHub as a native Mac app: your repositories, reviews and workflow runs, without the clutter.</p>
 
 <p align="center">
-  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mergrove-v1.3.0/Mergrove-1.3.0.dmg"><img src="docs/download.png" width="208" alt="Download Mergrove for Mac"></a>
+  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mergrove-v1.4.0/Mergrove-1.4.0.dmg"><img src="docs/download.png" width="208" alt="Download Mergrove for Mac"></a>
 </p>
 
 <table>
   <tr>
     <td width="50%"><img src="docs/home.png" alt="Home: eight pinned repositories with the state of their workflows, above what waits for a review, your pull requests, unread notifications and your latest activity"></td>
-    <td width="50%"><img src="docs/inbox.png" alt="Inbox: notifications grouped by repository, with an issue and its comments open beside them"></td>
+    <td width="50%"><img src="docs/inbox.png" alt="Inbox: unread notifications at the top, the ones you have read below them, and an issue with its comments open beside them"></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/changes.png" alt="The changes of a pull request: removed lines in red, added lines in green, and colored TypeScript"></td>
@@ -33,7 +33,8 @@ written in Swift and SwiftUI, dark and quiet, with color only where it tells you
   Below them are the last things you did and your year: the contribution graph, your busiest days and hours, your
   longest streak, your languages and the repositories with most of your commits. Point at a day or an hour to see its
   number.
-- **Inbox**: notifications grouped by repository, with a reader beside the list.
+- **Inbox**: unread notifications at the top, grouped by repository, and the ones you have read below them, with a reader
+  beside the list. Opening one marks it as read on GitHub too.
 - **Repositories** and **Shared**: your own repositories, all of them or only the private or forked ones, and other
   people's that you have access to. The mark in front of a name says whose it is: a dot for yours, a ring for shared
   with you, a fork for a copy of yours. Its color says what kind: teal for public, amber for private, blue for shared and
@@ -45,8 +46,9 @@ written in Swift and SwiftUI, dark and quiet, with color only where it tells you
   the right end of the tabs switches the readme and the code to another branch. Beside the readme are the latest
   release, who works on it, and its languages.
 - **Releases** with their notes and files, which you can save to your Mac.
-- **People**: everyone who contributed, and who has access. If you manage a repository you can invite somebody and
-  remove them again.
+- **People**: what everyone contributed, as a graph of commits, lines added or lines removed over a month, a year or all
+  the time. Click somebody for their own graph and their latest commits. If you manage a repository you can also see
+  who has access, invite somebody and remove them again.
 - **Readmes and comments** are drawn natively, with tables, task lists, images and Mermaid diagrams.
 - **Code** is colored for about 35 languages, in files, diffs and code blocks. Make it bigger or smaller with ⌘+ and ⌘−.
 
@@ -91,7 +93,7 @@ the website's job. The arrow at the top right opens the page you're on in your b
 
 ## Install
 
-Download `Mergrove-1.3.0.dmg` from the [1.3.0 release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mergrove-v1.3.0),
+Download `Mergrove-1.4.0.dmg` from the [1.4.0 release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mergrove-v1.4.0),
 open it and drag Mergrove into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then
