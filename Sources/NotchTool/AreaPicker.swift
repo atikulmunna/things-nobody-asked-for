@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 /// The selection screen for Capture Area and Capture Text: the screen dims, you drag a clear,
@@ -32,29 +33,89 @@ enum AreaPicker {
                 window.hasShadow = false
                 window.animationBehavior = .none
                 let frame = screen.frame
-                window.contentView = NSHostingView(rootView: SelectionOverlay(hint: hint, symbol: symbol, preset: preview) { local in
+                let overlay = FirstClickHostingView(rootView: SelectionOverlay(hint: hint, symbol: symbol, preset: preview) { local in
                     // Local view points (y down) to global AppKit coordinates.
                     finish?(local.map { CGRect(x: frame.minX + $0.minX, y: frame.maxY - $0.maxY, width: $0.width, height: $0.height) })
                 })
+                window.contentView = CrosshairView(content: overlay)
                 window.setFrame(frame, display: true)
                 window.orderFrontRegardless()
                 windows.append(window)
             }
+            // The crosshair from the start: macOS shows only the active app's cursor, and macToys isn't
+            // active yet the first time (the notch doesn't take the front), so it sets it from the background.
+            Cursor.allowInBackground()
+            NSCursor.crosshair.set()
             NSApp.activate()
             windows.first { $0.screen == NSScreen.main }?.makeKey()
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 if event.keyCode == 53 { finish?(nil); return nil } // Esc
                 return event
             }
+            // Keys go to the app in front, which the first time isn't macToys: Esc is also a hot key
+            // while the selection screen is up, so it cancels whichever app has the keyboard.
+            EscapeKey.start { finish?(nil) }
         }
     }
 
     private static func close() {
         finish = nil
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        EscapeKey.stop()
         keyMonitor = nil
         windows.forEach { $0.orderOut(nil) }
         windows = []
+        NSCursor.arrow.set()
+    }
+}
+
+/// Holds the selection layer and keeps the crosshair up as the pointer moves, whether or not
+/// macToys is the active app yet.
+/// Takes the very first click. macToys isn't the active app on a first capture, and without this
+/// macOS spends that click bringing it forward, so the first drag selected nothing.
+private final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+private final class CrosshairView: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    init(content: NSView) {
+        super.init(frame: .zero)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: leadingAnchor), content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.topAnchor.constraint(equalTo: topAnchor), content.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+    override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func mouseMoved(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func mouseEntered(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func mouseDragged(with event: NSEvent) { NSCursor.crosshair.set(); super.mouseDragged(with: event) }
+}
+
+/// Lets macToys set the pointer while another app is in front (a window-server connection setting,
+/// private, as screenshot apps use). Without it the arrow stays until macToys becomes active.
+@MainActor
+enum Cursor {
+    private static var allowed = false
+
+    static func allowInBackground() {
+        guard !allowed else { return }
+        allowed = true
+        typealias DefaultConnection = @convention(c) () -> Int32
+        typealias SetProperty = @convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32
+        guard let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
+              let connection = dlsym(skyLight, "_CGSDefaultConnection") ?? dlsym(skyLight, "SLSMainConnectionID"),
+              let set = dlsym(skyLight, "CGSSetConnectionProperty") ?? dlsym(skyLight, "SLSSetConnectionProperty") else { return }
+        let id = unsafeBitCast(connection, to: DefaultConnection.self)()
+        _ = unsafeBitCast(set, to: SetProperty.self)(id, id, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
     }
 }
 
@@ -164,4 +225,46 @@ private struct SelectionOverlay: View {
             .fixedSize()
             .position(x: min(max(selection.midX, 50), size.width - 50), y: y)
     }
+}
+
+/// Esc as a Carbon hot key (no permission needed), registered only while the selection screen is up.
+@MainActor
+enum EscapeKey {
+    /// 'GNEs'. Other macToys tools have hot keys in this process; each handler leaves the others alone.
+    nonisolated static let signature: OSType = 0x474E_4573
+    private static var hotKey: EventHotKeyRef?
+    private static var handler: EventHandlerRef?
+    private static var action: (() -> Void)?
+
+    static func start(_ onPress: @escaping () -> Void) {
+        action = onPress
+        if handler == nil {
+            var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+            InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+                var id = EventHotKeyID()
+                let status = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                               nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+                guard status == noErr, id.signature == EscapeKey.signature else { return OSStatus(eventNotHandledErr) }
+                MainActor.assumeIsolated { EscapeKey.action?() }
+                return noErr
+            }, 1, &spec, nil, &handler)
+        }
+        guard hotKey == nil else { return }
+        var ref: EventHotKeyRef?
+        if RegisterEventHotKey(UInt32(kVK_Escape), 0, EventHotKeyID(signature: signature, id: 1), GetApplicationEventTarget(), 0, &ref) == noErr {
+            hotKey = ref
+        } else {
+            NSLog("Glass Notch: couldn't take Esc for the selection screen")
+        }
+    }
+
+    /// Hands Esc back to every other app.
+    static func stop() {
+        if let hotKey { UnregisterEventHotKey(hotKey) }
+        hotKey = nil
+        action = nil
+    }
+
+    /// For tests: whether Esc is taken right now.
+    static var isActive: Bool { hotKey != nil }
 }
