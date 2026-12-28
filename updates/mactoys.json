@@ -1,0 +1,7 @@
+{
+  "version": "1.0.10",
+  "build": 17,
+  "tag": "mactoys-v1.0.10",
+  "dmg": "macToys-1.0.10.dmg",
+  "notes": "Glass Notch follows Codex as well as Claude Code (swipe sideways on its agents page), and macToys now checks for updates itself."
+}
