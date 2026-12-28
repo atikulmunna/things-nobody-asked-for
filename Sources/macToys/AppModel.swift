@@ -22,6 +22,7 @@ final class AppModel: ObservableObject {
     let terminal = TerminalTool()
     /// In the order they're listed.
     var tools: [any Tool] { [clipboard, notch, pin, ring, terminal] }
+    let updater = Updater()
 
     @Published var page: Page = .general
     /// Bumped when a tool starts or stops, so Settings redraws its page.

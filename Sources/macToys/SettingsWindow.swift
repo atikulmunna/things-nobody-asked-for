@@ -175,6 +175,7 @@ private struct GeneralPage: View {
                     }
                 }
                 .padding(.vertical, 4)
+                UpdateBanner(updater: model.updater)
             }
 
             Section("Tools") {
@@ -188,6 +189,8 @@ private struct GeneralPage: View {
                     model.launchesAtLogin
                 } set: { model.setLaunchesAtLogin($0) })
             }
+
+            UpdateSettings(updater: model.updater)
 
             Section {
                 PermissionRow(title: "Device Control and Data Access",
@@ -207,6 +210,91 @@ private struct GeneralPage: View {
         .onReceive(ticker) { _ in
             accessibility = SystemPermissions.accessibility
             screenRecording = SystemPermissions.screenRecording
+        }
+    }
+}
+
+/// At the top of General while a new release is waiting, and while it installs.
+private struct UpdateBanner: View {
+    @ObservedObject var updater: Updater
+
+    var body: some View {
+        switch updater.state {
+        case .available(let release):
+            row(title: "macToys \(release.version) is available",
+                detail: release.notes.isEmpty ? "You have \(Updater.currentVersion)." : release.notes) {
+                Link("What's New", destination: release.page)
+                Button("Install") { Task { await updater.install() } }
+                    .buttonStyle(.glassProminent)
+            }
+        case .downloading(let fraction):
+            row(title: "Downloading the update…", detail: "\(Int(fraction * 100))%") {
+                ProgressView(value: fraction).frame(width: 110)
+            }
+        case .installing:
+            row(title: "Installing the update…", detail: "macToys quits and reopens by itself.") {
+                ProgressView().controlSize(.small)
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    private func row(title: String, detail: String, @ViewBuilder trailing: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 22))
+                .foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 12)
+            trailing()
+        }
+        .padding(.vertical, 3)
+    }
+}
+
+/// Settings › General › Updates: the version, a check button, and automatic checks.
+private struct UpdateSettings: View {
+    @ObservedObject var updater: Updater
+    @AppStorage("checkForUpdates") private var automatic = true
+
+    var body: some View {
+        Section {
+            LabeledContent("macToys \(Updater.currentVersion)") {
+                switch updater.state {
+                case .available(let release):
+                    Button("Install \(release.version)") { Task { await updater.install() } }
+                        .buttonStyle(.glassProminent)
+                case .downloading(let fraction):
+                    ProgressView(value: fraction).frame(width: 120)
+                case .checking, .installing:
+                    ProgressView().controlSize(.small)
+                default:
+                    Button("Check for Updates") { Task { await updater.check() } }
+                }
+            }
+            Toggle("Check for updates automatically", isOn: $automatic)
+        } header: {
+            Text("Updates")
+        } footer: {
+            Text(status)
+        }
+    }
+
+    private var status: String {
+        switch updater.state {
+        case .upToDate: "You have the latest version."
+        case .available(let release): "macToys \(release.version) is available. It installs and reopens in a few seconds, and your settings stay as they are."
+        case .downloading: "Downloading…"
+        case .installing: "Installing. macToys reopens by itself."
+        case .failed(let reason): reason
+        default: "macToys looks for a new release on GitHub once a day and lets you know when there is one. Nothing about you or your Mac is sent."
         }
     }
 }

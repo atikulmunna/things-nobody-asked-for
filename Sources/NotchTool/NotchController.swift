@@ -142,6 +142,8 @@ final class NotchController {
         if env["GLASSNOTCH_BACKDROP"] != nil { showDebugBackdrop() }
         if notchTracing { listenForTestCommands() }
         if let demo = env["GLASSNOTCH_DEMO"] { demo == "tour" ? startTour() : startDemo() }
+        // GLASSNOTCH_AGENT=codex: the agents page starts on Codex (for previews).
+        if env["GLASSNOTCH_AGENT"] == "codex" { model.agentProvider = .codex }
     }
 
     func stop() {
@@ -231,7 +233,9 @@ final class NotchController {
         guard event.window === panel, event.hasPreciseScrollingDeltas else { return false }
         let onMusic = model.phase == .expanded ? model.tab == .media && calls.call == nil
             : model.activity == .music || model.activity == .musicAndAgent
-        guard onMusic, nowPlaying.players.count > 1 else { return false }
+        // On the agents page a swipe either way switches between Claude Code and Codex.
+        let onAgents = model.phase == .expanded && model.tab == .agents
+        guard onAgents || (onMusic && nowPlaying.players.count > 1) else { return false }
         // The glide after the fingers lift isn't part of the swipe.
         guard event.momentumPhase.isEmpty else { return true }
 
@@ -253,8 +257,13 @@ final class NotchController {
         if sideways, abs(swipe.width) >= Self.swipeDistance {
             swipeDone = true
             withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { model.swipeOffset = 0 }
-            // Fingers to the left bring in the next one from the right, like pages.
-            nowPlaying.switchPlayer(swipe.width < 0 ? .forward : .backward)
+            if onAgents {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { model.agentProvider = model.agentProvider.other }
+                model.selectedAgentID = nil
+            } else {
+                // Fingers to the left bring in the next one from the right, like pages.
+                nowPlaying.switchPlayer(swipe.width < 0 ? .forward : .backward)
+            }
             model.touch(.push(swipe.width < 0 ? -1 : 1))
             if prefs.haptics {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)

@@ -108,7 +108,8 @@ struct ExpandedView: View {
                     .help("Clear clipboard history")
             }
         case .agents:
-            AgentHeader(model: model, sessions: Array(agents.sessions.prefix(5)), working: agents.workingCount)
+            AgentHeader(model: model, sessions: Array(agents.sessions(for: model.agentProvider).prefix(5)),
+                        working: agents.workingCount(for: model.agentProvider))
         case .screenshots:
             CaptureButtons(screenshots: screenshots)
         }
@@ -132,7 +133,13 @@ struct TabBar: View {
                     withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) { model.tab = tab }
                 } label: {
                     let callTab = tab == .media && onCall
-                    TabIcon(symbol: callTab ? "phone.fill" : tab.symbol, selected: selected)
+                    Group {
+                        if tab == .agents {
+                            AgentTabIcon(provider: model.agentProvider, selected: selected)
+                        } else {
+                            TabIcon(symbol: callTab ? "phone.fill" : tab.symbol, selected: selected)
+                        }
+                    }
                         .foregroundStyle(callTab ? Color.green : (selected ? Color.primary : Color.secondary))
                         .frame(width: 27, height: 26)
                         .background {
@@ -154,9 +161,35 @@ struct TabBar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(tab.title)
+                .help(tab == .agents ? model.agentProvider.name : tab.title)
                 .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovered = inside ? tab : (hovered == tab ? nil : hovered) } }
             }
+        }
+    }
+}
+
+/// The agents tab: the Claude mark, or OpenAI's while the page shows Codex. Like the other tabs'
+/// symbols it bounces when selected, and again when a swipe changes the agent.
+private struct AgentTabIcon: View {
+    let provider: AgentProvider
+    let selected: Bool
+
+    @State private var squeezed = false
+
+    var body: some View {
+        AgentMark(provider: provider)
+            .frame(width: 14.5, height: 14.5)
+            .scaleEffect(squeezed ? 0.78 : 1)
+            .id(provider)
+            .transition(.scale(scale: 0.5).combined(with: .opacity))
+            .onChange(of: selected) { _, isSelected in if isSelected { bounce() } }
+            .onChange(of: provider) { _, _ in bounce() }
+    }
+
+    private func bounce() {
+        withAnimation(.spring(response: 0.16, dampingFraction: 0.6)) { squeezed = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.11) {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.42)) { squeezed = false }
         }
     }
 }

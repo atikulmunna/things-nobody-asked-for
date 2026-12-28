@@ -53,6 +53,15 @@ enum AgentPhase: String, Equatable {
     }
 }
 
+/// Which coding agent a session belongs to. The notch's agents page shows one at a time; a
+/// two-finger swipe there switches.
+enum AgentProvider: String, Equatable {
+    case claude, codex
+
+    var name: String { self == .claude ? "Claude Code" : "Codex" }
+    var other: AgentProvider { self == .claude ? .codex : .claude }
+}
+
 struct AgentSession: Identifiable, Equatable {
     let id: String
     let title: String
@@ -63,8 +72,12 @@ struct AgentSession: Identifiable, Equatable {
     let steps: Int
     let filesEdited: Int
     let updated: Date
+    var provider: AgentProvider = .claude
 
     var isWorking: Bool { phase.isWorking }
+
+    /// "Opus 5.5" or "GPT-6.3 Astra".
+    var modelName: String? { provider == .codex ? codexModelDisplayName : modelDisplayName }
 }
 
 /// Live Claude Code activity, read from the session transcripts in `~/.claude*/projects`.
@@ -74,11 +87,19 @@ struct AgentSession: Identifiable, Equatable {
 /// once and then only their new lines.
 @MainActor
 final class AgentMonitor: ObservableObject {
+    /// Claude Code sessions.
     @Published private(set) var sessions: [AgentSession] = []
+    /// Codex sessions, and its plan limits.
+    @Published private(set) var codexSessions: [AgentSession] = []
+    @Published private(set) var codexLimits: CodexLimits?
     /// Set for a few seconds when a session finishes, to play the completion animation.
     @Published private(set) var completion: AgentSession?
 
-    var workingCount: Int { sessions.filter(\.isWorking).count }
+    /// Working sessions of either agent.
+    var workingCount: Int { sessions.filter(\.isWorking).count + codexSessions.filter(\.isWorking).count }
+
+    func sessions(for provider: AgentProvider) -> [AgentSession] { provider == .claude ? sessions : codexSessions }
+    func workingCount(for provider: AgentProvider) -> Int { sessions(for: provider).filter(\.isWorking).count }
 
     /// Refresh faster while the Agents page is on screen.
     var fastMode = false {
@@ -86,6 +107,7 @@ final class AgentMonitor: ObservableObject {
     }
 
     private let scanner = TranscriptScanner()
+    private let codexScanner = CodexScanner()
     private let queue = DispatchQueue(label: "GlassNotch.Agents", qos: .utility)
     private var timer: Timer?
     private var scanning = false
@@ -134,12 +156,18 @@ final class AgentMonitor: ObservableObject {
             return
         }
         scanning = true
-        let scanner = self.scanner
+        let scanner = self.scanner, codexScanner = self.codexScanner
+        // File events name what changed: Codex's folder and Claude's are scanned only when touched.
+        let codexRoot = CodexScanner.root
+        let claudeChanged = changed?.filter { !$0.hasPrefix(codexRoot) }
+        let scanClaude = changed == nil || claudeChanged?.isEmpty == false
+        let scanCodex = changed == nil || changed?.contains { $0.hasPrefix(codexRoot) } == true
         queue.async { [weak self] in
-            let result = scanner.scan(changed: changed)
+            let result = scanClaude ? scanner.scan(changed: claudeChanged) : nil
+            let codex = scanCodex ? codexScanner.scan() : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self?.apply(result)
+                    self?.apply(result, codex: codex)
                     if let self, case .some(let next) = self.pending {
                         self.pending = .none
                         self.refresh(changed: next)
@@ -151,7 +179,7 @@ final class AgentMonitor: ObservableObject {
 
     /// Listens for changes under the transcript folders, a second at a time.
     private func watch() {
-        let roots = TranscriptScanner.rootPaths()
+        let roots = TranscriptScanner.rootPaths() + (FileManager.default.fileExists(atPath: CodexScanner.root) ? [CodexScanner.root] : [])
         guard roots != watchedRoots else { return }
         unwatch()
         watchedRoots = roots
@@ -182,10 +210,12 @@ final class AgentMonitor: ObservableObject {
         watchedRoots = []
     }
 
-    private func apply(_ result: [AgentSession]) {
+    private func apply(_ claude: [AgentSession]?, codex: (sessions: [AgentSession], limits: CodexLimits?)?) {
         scanning = false
-        let wasWorking = Set(sessions.filter(\.isWorking).map(\.id))
-        if let finished = result.first(where: { $0.phase == .done && wasWorking.contains($0.id) }) {
+        let wasWorking = Set((sessions + codexSessions).filter(\.isWorking).map(\.id))
+        let result = claude ?? sessions
+        let codexResult = codex?.sessions ?? codexSessions
+        if let finished = (result + codexResult).first(where: { $0.phase == .done && wasWorking.contains($0.id) }) {
             completion = finished
             completionTask?.cancel()
             completionTask = Task { @MainActor [weak self] in
@@ -201,6 +231,8 @@ final class AgentMonitor: ObservableObject {
             }
         }
         if result != sessions { sessions = result }
+        if codexResult != codexSessions { codexSessions = codexResult }
+        if let limits = codex?.limits, limits != codexLimits { codexLimits = limits }
     }
 }
 

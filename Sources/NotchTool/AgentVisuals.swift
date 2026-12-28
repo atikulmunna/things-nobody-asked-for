@@ -370,3 +370,33 @@ struct UsageBar: View {
         }
     }
 }
+
+/// The Claude or OpenAI mark as a template image (white on clear, 64 px, in the app's Resources),
+/// tinted like an SF Symbol by the surrounding foreground style.
+struct AgentMark: View {
+    let provider: AgentProvider
+
+    @MainActor private static var images: [AgentProvider: NSImage] = [:]
+
+    @MainActor private static func image(_ provider: AgentProvider) -> NSImage? {
+        if let image = images[provider] { return image }
+        guard let image = Bundle.main.image(forResource: provider == .claude ? "agent-claude" : "agent-codex") else { return nil }
+        image.isTemplate = true
+        images[provider] = image
+        return image
+    }
+
+    var body: some View {
+        if let image = Self.image(provider) {
+            Image(nsImage: image)
+                .renderingMode(.template)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+        } else {
+            Image(systemName: provider == .claude ? "sparkle" : "circle.hexagongrid")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+        }
+    }
+}

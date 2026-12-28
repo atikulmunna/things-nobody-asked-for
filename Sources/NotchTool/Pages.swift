@@ -677,9 +677,11 @@ struct AgentsPage: View {
     @ObservedObject var agents: AgentMonitor
     @ObservedObject var usage: ClaudeUsageService
 
+    private var list: [AgentSession] { agents.sessions(for: model.agentProvider) }
+
     private var session: AgentSession? {
-        if let id = model.selectedAgentID, let match = agents.sessions.first(where: { $0.id == id }) { return match }
-        return agents.sessions.first
+        if let id = model.selectedAgentID, let match = list.first(where: { $0.id == id }) { return match }
+        return list.first
     }
 
     var body: some View {
@@ -690,17 +692,26 @@ struct AgentsPage: View {
                     .transition(.liquid)
             } else {
                 HStack(spacing: 8) {
-                    AgentSprite(working: false, pixel: 1.4)
-                    Text("No Claude Code sessions in the last 20 minutes")
+                    if model.agentProvider == .codex {
+                        AgentMark(provider: .codex).frame(width: 15, height: 15).foregroundStyle(.secondary)
+                    } else {
+                        AgentSprite(working: false, pixel: 1.4)
+                    }
+                    Text("No \(model.agentProvider.name) sessions in the last 20 minutes")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            UsageRow(usage: usage)
+            if model.agentProvider == .codex {
+                CodexUsageRow(limits: agents.codexLimits)
+            } else {
+                UsageRow(usage: usage)
+            }
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.38, dampingFraction: 0.8), value: session?.id)
+        .animation(.spring(response: 0.38, dampingFraction: 0.8), value: model.agentProvider)
     }
 }
 
@@ -710,12 +721,18 @@ struct AgentCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 7) {
-                AgentSprite(working: session.isWorking, pixel: 1.3)
+                if session.provider == .codex {
+                    AgentMark(provider: .codex)
+                        .frame(width: 14, height: 14)
+                        .foregroundStyle(session.isWorking ? session.phase.color : .secondary)
+                } else {
+                    AgentSprite(working: session.isWorking, pixel: 1.3)
+                }
                 Text(session.title)
                     .font(.system(size: 12.5, weight: .semibold))
                     .lineLimit(1)
                 Spacer(minLength: 6)
-                if let model = session.modelDisplayName {
+                if let model = session.modelName {
                     Text(model)
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(.tertiary)
@@ -745,6 +762,30 @@ struct AgentCard: View {
             .frame(height: 22)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.07)))
         }
+    }
+}
+
+/// Codex's 5-hour and weekly limits, as its session files record them.
+struct CodexUsageRow: View {
+    let limits: CodexLimits?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            if let limits {
+                HStack(spacing: 14) {
+                    UsageBar(label: "5h", fraction: limits.fiveHour.map { $0.usedPercent / 100 },
+                             resetText: UsageRow.shortReset(limits.fiveHour?.resetsAt, now: context.date))
+                    UsageBar(label: "Week", fraction: limits.week.map { $0.usedPercent / 100 },
+                             resetText: UsageRow.dayReset(limits.week?.resetsAt, now: context.date))
+                }
+            } else {
+                Label("Codex's usage limits appear after its next reply", systemImage: "gauge.with.dots.needle.33percent")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(height: 14)
     }
 }
 

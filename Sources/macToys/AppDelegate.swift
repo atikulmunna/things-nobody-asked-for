@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var settings: SettingsWindowController!
     private var statusItem: NSStatusItem!
     private var terminationSignal: DispatchSourceSignal?
+    private let notifier = UpdateNotifier()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // One copy at a time: two would fight over the shortcuts and the notch.
@@ -32,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         setUpStatusItem()
         model.startTools()
+        setUpUpdates()
 
         if let page = Launch.settingsPage {
             settings.show(page: page == "general" ? .general : .tool(page))
@@ -66,6 +68,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         for tool in model.tools where tool.isRunning { tool.prepareForQuit() }
     }
 
+    // MARK: Updates
+
+    private func setUpUpdates() {
+        let updater = model.updater
+        // Reopened after an update that macOS didn't let through: say so where the update was started.
+        if updater.finishPendingInstall() { settings.show(page: .general) }
+        // Test runs don't check, except against a test feed (MACTOYS_UPDATE_FEED).
+        guard !Launch.isTest || Updater.testFeed != nil else { return }
+        if Updater.testFeed == nil {
+            // Notification Center is only touched once there has been an update to announce.
+            if UserDefaults.standard.bool(forKey: "updateNotifications") { setUpNotifier() }
+            updater.onFoundAutomatically = { [weak self] release in
+                UserDefaults.standard.set(true, forKey: "updateNotifications")
+                self?.setUpNotifier()
+                self?.notifier.post(release)
+            }
+        }
+        updater.startAutomaticChecks()
+    }
+
+    private func setUpNotifier() {
+        guard notifier.onOpen == nil else { return }
+        notifier.onInstall = { [weak self] in self?.installUpdate() }
+        notifier.onOpen = { [weak self] in self?.settings.show(page: .general) }
+        notifier.setUp()
+    }
+
+    /// Installs with Settings › General open, which shows the progress (and any problem).
+    private func installUpdate() {
+        settings.show(page: .general)
+        Task { await model.updater.install() }
+    }
+
+    @objc private func checkForUpdates() {
+        UpdatePrompt.checkNow(model.updater) { [weak self] in self?.installUpdate() }
+    }
+
     // MARK: Menu bar
 
     private func setUpStatusItem() {
@@ -81,6 +120,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu == statusItem.menu else { return }
         menu.removeAllItems()
+        if let release = model.updater.available {
+            let update = NSMenuItem(title: "Update to macToys \(release.version)…", action: #selector(checkForUpdates), keyEquivalent: "")
+            update.target = self
+            update.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
+            menu.addItem(update)
+            menu.addItem(.separator())
+        }
         let running = model.tools.filter(\.isRunning)
         for tool in running {
             let item = NSMenuItem(title: tool.name, action: nil, keyEquivalent: "")
@@ -103,6 +149,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             menu.addItem(none)
         }
         menu.addItem(.separator())
+        let checkItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        checkItem.target = self
+        menu.addItem(checkItem)
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
@@ -126,6 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About macToys", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         appMenu.addItem(.separator())
         let settingsItem = appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
@@ -178,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         switch menuItem.action {
         case #selector(newTerminalTab), #selector(clearTerminal): terminalHasKeyboard
         case #selector(closeWindowOrTab(_:)): terminalHasKeyboard || NSApp.keyWindow != nil
+        case #selector(checkForUpdates): !model.updater.isBusy
         default: true
         }
     }

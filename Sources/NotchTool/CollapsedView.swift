@@ -12,7 +12,7 @@ struct CollapsedView: View {
 
     /// The session the wings describe: the first working one, else the one that just finished.
     private var activeSession: AgentSession? {
-        agents.sessions.first(where: \.isWorking) ?? agents.completion
+        agents.sessions.first(where: \.isWorking) ?? agents.codexSessions.first(where: \.isWorking) ?? agents.completion
     }
 
     private var showDone: Bool { agents.workingCount == 0 && agents.completion != nil }
@@ -41,8 +41,16 @@ struct CollapsedView: View {
                 .matchedGeometryEffect(id: "artwork", in: namespace)
                 .transition(wingTransition)
         case .agent, .musicAndAgent:
-            AgentSprite(working: agents.workingCount > 0)
-                .transition(wingTransition)
+            Group {
+                if activeSession?.provider == .codex {
+                    AgentMark(provider: .codex)
+                        .frame(width: 15, height: 15)
+                        .foregroundStyle(activeSession?.phase.color ?? .white)
+                } else {
+                    AgentSprite(working: agents.workingCount > 0)
+                }
+            }
+            .transition(wingTransition)
         case .call:
             ZStack(alignment: .bottomTrailing) {
                 if let icon = calls.icon {

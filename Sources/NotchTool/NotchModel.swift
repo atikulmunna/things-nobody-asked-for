@@ -81,6 +81,8 @@ final class NotchModel: ObservableObject {
     }
     /// Session shown on the Agents page (nil: the most relevant one).
     @Published var selectedAgentID: String?
+    /// Claude Code or Codex on the agents page (a two-finger swipe switches).
+    @Published var agentProvider: AgentProvider = .claude
     /// The glass layer is rendered only while it is (or is about to be) visible.
     @Published var glassActive = false
     @Published private(set) var notchSize = CGSize(width: 185, height: 32)

@@ -38,7 +38,7 @@ cp "$BIN_DIR/$APP_NAME" "$APP/Contents/MacOS/$APP_NAME"
 # builder's home folder (/Users/<name>/…) into the app.
 strip -S "$APP/Contents/MacOS/$APP_NAME"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-cp Resources/AppIcon.icns Resources/tool-*.icns "$APP/Contents/Resources/"
+cp Resources/AppIcon.icns Resources/tool-*.icns Resources/agent-*.png "$APP/Contents/Resources/"
 # Clipboard History: emoji names and keywords.
 cp Resources/emoji.json "$APP/Contents/Resources/"
 # Glass Notch: now playing through MediaRemoteAdapter, plus the seek helper (Helpers/MediaRemoteSeek.m),

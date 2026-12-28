@@ -7,7 +7,7 @@
 <p align="center">Small tools that make the Mac work the way I want, in one menu bar app, like PowerToys on Windows.</p>
 
 <p align="center">
-  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mactoys-v1.0.9-b/macToys-1.0.9-b.dmg"><img src="docs/download.png" width="208" alt="Download macToys for Mac"></a>
+  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mactoys-v1.0.10/macToys-1.0.10.dmg"><img src="docs/download.png" width="208" alt="Download macToys for Mac"></a>
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@ be switched on or off on its own.
 | Tool | What it does | Shortcut |
 | --- | --- | --- |
 | [**Clipboard History**](#clipboard-history) | Everything you copy, a shortcut away, plus emoji and screenshots ready to paste. Like Windows' Win+V | ⌃⌥V, emoji ⌃⌥E |
-| [**Glass Notch**](#glass-notch) | A Liquid Glass notch: now playing, calls, clipboard, Claude Code activity and screenshots, plus a stats widget on the desktop | hover the notch |
+| [**Glass Notch**](#glass-notch) | A Liquid Glass notch: now playing, calls, clipboard, Claude Code and Codex activity and screenshots, plus a stats widget on the desktop | hover the notch |
 | [**Always on Top**](#always-on-top) | Keep any window in front of all the others, with a coloured border around it. Like PowerToys' Always on Top | ⌃⌥T |
 | [**Glass Ring**](#glass-ring) | Rest the pointer on the edge of the screen for a glass ring of your apps and folders, with quick actions such as Lock Screen and Eject inside | the screen edge |
 | [**Xcode Terminal**](#xcode-terminal) | A terminal docked to Xcode's window, like VS Code's, one set of tabs per project | ⌃` |
@@ -87,6 +87,9 @@ lands on the cover.
 - **Claude Code**: what each session is doing (thinking, editing, running, reading, searching), its
   steps and files edited, a little pixel character in the notch while it works, and your 5-hour and
   weekly usage limits.
+- **Codex** too: swipe sideways with two fingers on that page to switch between Claude Code and Codex
+  (the CLI or Codex Desktop). The tab shows whose page you're on, and Codex's page has its own 5-hour
+  and weekly limits.
 - **Screenshots**: your latest ones to open, copy, drag or trash, plus Capture Area and Capture Text
   (the text in an area is recognized on the Mac and copied, in the languages macOS can read; Bangla
   isn't one of them yet).
@@ -178,19 +181,25 @@ macToys asks for what the tools need in System Settings › Privacy & Security. 
   Terminal) and Finder (the stats widget moving desktop icons, and Glass Ring's Empty Trash).
 
 Glass Ring follows only where the pointer is, which needs no permission: no clicks or keys are
-recorded. macToys doesn't connect to the internet and collects nothing. Clipboard history stays on this Mac in
+recorded. macToys collects nothing. Its only connection is the daily update check, which reads a small
+file from GitHub and sends nothing about you or your Mac (switch it off in Settings › General). Clipboard history stays on this Mac in
 `~/Library/Application Support/macToys`. **Claude usage limits** are optional: "Connect" sets a small
 status line script in Claude Code's settings (backed up first) that hands the 5-hour and weekly
 numbers to Glass Notch. No credentials are read.
 
 ## Install
 
-Download `macToys-1.0.9-b.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.9-b),
+Download `macToys-1.0.10.dmg` from the [latest release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mactoys-v1.0.10),
 open it and drag macToys into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then
 open System Settings › Privacy & Security and click **Open Anyway** next to macToys. You only need to
 do this once. Requires macOS 26 Tahoe or newer.
+
+**Updates:** macToys looks for a new release once a day and tells you in Notification Center when
+there is one (or choose **Check for Updates…** in its menu bar menu). **Install** downloads it, checks
+that it's signed with macToys' release key and matches its checksum, swaps it in and reopens macToys,
+with your settings and permissions kept. Settings › General › Updates turns the daily check off.
 
 Or build it yourself (needs Xcode 26 or newer):
 
@@ -226,7 +235,8 @@ with macToys for the same shortcuts and the notch.
   a second helper (`Helpers/MediaRemotePlayers.m`) lists them all. Commands can't be aimed at the
   others: macOS drops the target unless the sender has an Apple-only entitlement. Silencing uses a
   muted Core Audio process tap, whose audio is never read. Calls come from Core Audio (which app is
-  using the microphone), Claude Code activity from the session transcripts in `~/.claude*/projects`,
+  using the microphone), Claude Code activity from the session transcripts in `~/.claude*/projects`, Codex activity from its
+  session files in `~/.codex/sessions`,
   and temperatures from the SMC, as macmon and Stats read them.
 - **Glass Ring**'s glass is drawn by Metal shaders (the lens bend, frost, light and outline) into
   IOSurfaces that Core Animation layers show directly, over a backdrop of what's behind the ring.
@@ -241,6 +251,7 @@ with macToys for the same shortcuts and the notch.
 ./build.sh install                    # copy to /Applications and relaunch
 UNIVERSAL=1 ./build.sh                # Apple silicon and Intel
 Scripts/package.sh                    # dist/macToys-<version>.dmg, universal, for sharing
+Scripts/release-files.sh <dmg> <name> "<notes>"   # SHA256SUMS(.sig) and mactoys.json for a release
 swift Scripts/make-icons.swift        # redraw the app and tool icons
 swift Scripts/make-emoji.swift        # rebuild Resources/emoji.json from the latest Unicode data
 ```
@@ -255,8 +266,9 @@ Debug switches (environment variables), e.g.
 | `MACTOYS_NAVIGATE=<tool>`, `MACTOYS_CLICK=x,y`, `MACTOYS_TIMING=1` | Switch page, click Settings, or log timings, for testing Settings |
 | `MACTOYS_SCREENSHOT=1` | With `MACTOYS_SETTINGS`, brings Settings to the front, so screenshots show it active |
 | `MACTOYS_APPEARANCE=light\|dark` | Forces an appearance |
+| `MACTOYS_UPDATE_FEED=<url>`, `MACTOYS_UPDATE_INSTALL=1` | Check that manifest (its files next to it) 2 s after launch, without notifications; install what it finds |
 | `GLASSCLIP_DEMO=1`, `GLASSCLIP_OPEN=1\|emoji`, `GLASSCLIP_DEMO_SCREENSHOT=<png>` | Sample clipboard history; open the panel at launch; use a picture as the sample screenshot |
-| `GLASSNOTCH_PIN=expanded`, `GLASSNOTCH_TAB=media\|clipboard\|agents\|screenshots`, `GLASSNOTCH_DEMO=1\|tour` | Freeze the notch open on a page; demo loops |
+| `GLASSNOTCH_PIN=expanded`, `GLASSNOTCH_TAB=media\|clipboard\|agents\|screenshots`, `GLASSNOTCH_AGENT=codex`, `GLASSNOTCH_DEMO=1\|tour` | Freeze the notch open on a page (the agents page on Codex); demo loops |
 | `GLASSNOTCH_DROP_DURATION=1`, `GLASSNOTCH_SHOW_ACTIONS=1` | Act like a player that never streams its length; show the cover's play/pause without hovering |
 | `GLASSNOTCH_TRACE=1`, `GLASSNOTCH_IGNORE_FULLSCREEN=1` | Log calls, players, silencing, the stats widget pausing and now playing, and accept test commands (`listenForTestCommands`); keep live activities in the notch in full screen |
 | `GLASSPIN_PIN=<window id>`, `GLASSPIN_TRACE=1` | Pin a window at launch; log pins and capture |
