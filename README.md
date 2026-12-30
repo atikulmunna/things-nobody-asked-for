@@ -2,6 +2,8 @@
 
 Software with a target audience of one (me). Nobody asked for any of it. I built it anyway.
 
+<a href="https://osx.aimunna.me/"><picture><source media="(prefers-color-scheme: dark)" srcset="icons/visit-the-site-dark.png"><img src="icons/visit-the-site.png" width="147" alt="Visit the site"></picture></a>
+
 Each tool lives on its own branch with its full history. `main` only holds this README.
 
 | Tool | What it does | Branch | Download |
