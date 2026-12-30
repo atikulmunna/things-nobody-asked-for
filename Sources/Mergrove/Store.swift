@@ -16,6 +16,8 @@ struct Notice: Equatable {
     let text: String, passed: Bool, route: Route?
     /// For news about alerts: a click opens macOS's settings for them.
     var opensSettings = false
+    /// A click asks whether to install the new version.
+    var offersUpdate = false
     /// Stays until there is an answer, instead of a few seconds.
     var waits = false
     let at = Date.now
@@ -33,7 +35,10 @@ final class Store {
     private(set) var chosenPin: String?
     let account: Account
     let downloads = Downloads()
+    /// Where copied text goes. Tests have their own, so they leave yours alone.
+    @ObservationIgnored var clipboard = NSPasteboard.general
     let alerts: Alerts
+    let updater: Updater
     @ObservationIgnored private(set) lazy var watcher = Watcher(self)
     private(set) var inbox: [InboxItem] = []
     private(set) var waiting = Listing<ThreadSummary>()
@@ -86,6 +91,8 @@ final class Store {
     private(set) var client: GitHubClient?
     private let defaults: UserDefaults
     var asksToSignOut = false
+    /// For testing updates: installs a new version without asking.
+    private let installsUpdates: Bool
 
     init(environment env: [String: String] = ProcessInfo.processInfo.environment, client: GitHubClient? = nil, defaults: UserDefaults = .standard,
          network: URLSessionConfiguration = .ephemeral, keychain: Keychain = Keychain()) {
@@ -95,13 +102,16 @@ final class Store {
         ready = client != nil
         demo = env["MERGROVE_DEMO"] == "1"
         alerts = Alerts(defaults: defaults, demo: env["MERGROVE_DEMO"] == "1")
+        updater = Updater(defaults: defaults, network: network)
         editingPins = env["MERGROVE_EDIT"] == "1"
+        installsUpdates = env["MERGROVE_UPDATE"] == "1"
         testPins = env["MERGROVE_PINS"]?.split(separator: ",").map(String.init)
         page = env["MERGROVE_PAGE"].flatMap { name in Page.allCases.first { "\($0)" == name } } ?? .home
         if let link = env["MERGROVE_OPEN"].flatMap(URL.init), let route = Route(link: link) { path = [route] }
         if !demo { organizations = Set(defaults.stringArray(forKey: "organizations") ?? []) }
         if !demo, let size = CodeSize.all.first(where: { $0 == defaults.double(forKey: "codeSize") }) { codeSize = size }
         account.changed = { [weak self] in self?.startOver($0) }
+        updater.tell = { [weak self] in self?.notice = $0 }
         guard demo else { return }
         for repo in DemoFeed.repos(.now) {
             repos[repo.id] = repo
@@ -263,6 +273,11 @@ final class Store {
     func checkAlerts() async { if await alerts.check() { saysAlertsAreOn() } }
     private func saysAlertsAreOn() { say("Keep Mergrove open to hear about finished runs while you're in another app") }
     private func saysAlertsAreBlocked() { notice = Notice(text: "macOS blocks Mergrove's alerts. Click here to allow them", passed: false, route: nil, opensSettings: true) }
+    /// What a new version brings, on its release page in here. Without a login that is GitHub's own page.
+    func showNews(of update: Update) async {
+        if let number = try? await github().releaseNumber(Updater.repo, tag: update.tag) { open(.release(Updater.repo, number)) }
+        else { NSWorkspace.shared.open(update.web) }
+    }
     /// Opens what an alert was about.
     func openRun(_ run: Int, of repo: String) {
         let route = Route.run(repo, run)
@@ -273,6 +288,13 @@ final class Store {
     // MARK: Keeping up to date
 
     func start() async { await watcher.start() }
+    /// Looks for new versions of Mergrove for as long as it's open.
+    func keepUpdated() async {
+        guard !demo else { return }
+        updater.arrive()
+        if installsUpdates { await updater.check(quietly: true); await updater.install(); NSLog("%@", notice?.text ?? "Nothing new") }
+        await updater.keepLooking()
+    }
     /// Asks GitHub again for everything on screen: the open page as well as the cards and lists.
     func refresh() { watcher.refresh(); edits += 1 }
     func loadCounts() { watcher.refreshDetails = true }
@@ -558,6 +580,6 @@ final class Store {
     }
     func clearNotice() {
         // Something to click needs more time than something to read.
-        if let notice, !notice.waits, Date.now.timeIntervalSince(notice.at) > (notice.opensSettings ? 20 : 7) { self.notice = nil }
+        if let notice, !notice.waits, Date.now.timeIntervalSince(notice.at) > (notice.opensSettings || notice.offersUpdate ? 20 : 7) { self.notice = nil }
     }
 }

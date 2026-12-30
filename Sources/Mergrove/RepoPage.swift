@@ -166,11 +166,13 @@ private struct FileView: View {
     @Environment(Store.self) private var store
     let repo: String, path: String, ref: String
     @State private var showsCode = false
+    /// The one you picked beside it since.
+    @State private var picked: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(path.repoName).font(.pageTitle).foregroundStyle(Palette.mist)
+                    Text((picked ?? path).repoName).font(.pageTitle).foregroundStyle(Palette.mist)
                     Button("\(repo.repoName)\(ref == "HEAD" ? "" : " at \(ref.prefix(12))")") { store.open(.repo(repo, .code, ref: ref)) }.buttonStyle(.plain).font(.small).foregroundStyle(Palette.lichen)
                 }
                 Spacer(minLength: 12)
@@ -178,10 +180,15 @@ private struct FileView: View {
             }
             .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 14)
             Line()
-            CodeBrowser(repo: repo, ref: ref, folder: path.split(separator: "/").dropLast().joined(separator: "/"), file: path)
+            CodeBrowser(repo: repo, ref: ref, folder: path.split(separator: "/").dropLast().joined(separator: "/"), file: path, named: false)
         }
-        .onPreferenceChange(ShowsCode.self) { showsCode = $0 }
+        .onPreferenceChange(ShowsCode.self) { showsCode = $0 }.onPreferenceChange(PickedFile.self) { picked = $0 }
     }
+}
+
+private struct PickedFile: PreferenceKey {
+    static let defaultValue: String? = nil
+    static func reduce(value: inout String?, nextValue: () -> String?) { value = nextValue() ?? value }
 }
 
 struct CodeBrowser: View {
@@ -190,6 +197,8 @@ struct CodeBrowser: View {
     var ref = "HEAD"
     @State var folder = ""
     @State var file: String?
+    /// Whether the row above the file says its name. A page about one file has it in its title.
+    var named = true
 
     var body: some View {
         HStack(spacing: 0) {
@@ -218,10 +227,17 @@ struct CodeBrowser: View {
             Line(vertical: true)
             Group {
                 if let file {
-                    Loaded("file/\(repo)/\(ref)/\(file)") { try await store.github().code(repo, file, ref: ref) } content: { viewer(file, $0) }
+                    Loaded("file/\(repo)/\(ref)/\(file)") { try await store.github().code(repo, file, ref: ref) } content: { code in
+                        VStack(spacing: 0) {
+                            FileBar(path: file, code: code, named: named).id(file)
+                            Line()
+                            viewer(file, code).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        }
+                    }
                 } else { Empty(text: "Pick a file") }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .preference(key: PickedFile.self, value: file)
         }
     }
 
@@ -236,5 +252,47 @@ struct CodeBrowser: View {
         } else {
             TextPane(lines: code.lines, paint: code.paint).preference(key: ShowsCode.self, value: true)
         }
+    }
+}
+
+/// Says how long a file is, and copies or saves all of it.
+private struct FileBar: View {
+    @Environment(Store.self) private var store
+    let path: String, code: CodeFile, named: Bool
+
+    var body: some View {
+        HStack(spacing: 2) {
+            if named { Text(path.repoName).foregroundStyle(Palette.mist).truncationMode(.middle).padding(.trailing, 8) }
+            Text(code.facts).foregroundStyle(Palette.lichen).monospacedDigit().fixedSize().ifItFits()
+            Spacer(minLength: 8)
+            if code.isText, !code.data.isEmpty {
+                FileButton(symbol: "square.on.square", name: "Copy file", done: "Copied") {
+                    store.clipboard.clearContents()
+                    return store.clipboard.setString(String(decoding: code.data, as: UTF8.self), forType: .string)
+                }
+            }
+            FileButton(symbol: "arrow.down.to.line", name: "Download file", done: "Saved") {
+                do { return try await store.downloads.save(code.data, as: path.repoName) }
+                catch { store.say("The file couldn't be saved there", passed: false); return false }
+            }
+        }
+        // Begins where the code below does, and ends under the zoom buttons.
+        .font(.small).lineLimit(1).padding(.leading, 23).padding(.trailing, 24).frame(height: 36)
+    }
+}
+
+/// Shows a check mark for a moment once it has worked.
+private struct FileButton: View {
+    let symbol: String, name: String, done: String, action: () async -> Bool
+    @State private var isDone = false
+    @State private var isBusy = false
+
+    var body: some View {
+        QuietButton(symbol: isDone ? "checkmark" : symbol, name: isDone ? done : name, color: isDone ? Palette.green : nil) {
+            guard !isBusy else { return }
+            isBusy = true
+            Task { let worked = await action(); isBusy = false; withAnimation { isDone = worked } }
+        }
+        .task(id: isDone) { if isDone { try? await Task.sleep(for: .seconds(1.8)); withAnimation { isDone = false } } }
     }
 }

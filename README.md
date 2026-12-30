@@ -52,6 +52,7 @@ written in Swift and SwiftUI, dark and quiet, with color only where it tells you
 - **Readmes and comments** are drawn natively, with tables, task lists, moving images, parts that fold and Mermaid
   diagrams.
 - **Code** is colored for about 35 languages, in files, diffs and code blocks. Make it bigger or smaller with ⌘+ and ⌘−.
+  Two buttons above a file copy all of it or save it to your Mac.
 
 ### Pins
 
@@ -74,6 +75,12 @@ minimized. Closing its window quits it.
 
 The conversation, commits, changes and checks of a pull request, with where its reviews stand and whether
 it can be merged. You can **comment, merge, close and reopen**.
+
+### Updates
+
+Once a day Mergrove looks for a new version and says so at the bottom of the window. To look right away, choose **Check for
+Updates…** in the Mergrove menu. **Install and Reopen** downloads the new version, checks that it's signed with Mergrove's own
+key, and puts it in place of the old one. **Check for Updates Automatically** in the same menu turns the daily look off.
 
 ### What it doesn't do
 
@@ -123,7 +130,9 @@ If an organization's repositories are missing, it may have to approve Mergrove f
 - Alerts about finished runs are off until you turn them on. An alert holds the repository, the workflow's name
   and the result. macOS may show it on the lock screen, and keeps it in Notification Center until you clear it,
   turn alerts off or sign out.
-- Your pins, the size of code and whether alerts are on are saved on this Mac. What you read isn't.
+- To look for a new version, Mergrove reads a small public file on GitHub once a day, without your login and without
+  sending anything about you. You can turn that off in the Mergrove menu.
+- Your pins, the size of code, whether alerts are on and when it last looked for updates are saved on this Mac. What you read isn't.
 - After an update, macOS may ask whether Mergrove can use its saved login, because the app isn't signed with an
   Apple developer account. Choose **Always Allow**.
 
@@ -139,10 +148,12 @@ cd Mergrove
 UNIVERSAL=1 ./build.sh      # Apple silicon and Intel
 Scripts/package.sh          # dist/Mergrove-<version>.dmg, universal, for sharing
 Scripts/test.sh             # the tests, with Xcode's toolchain
+Scripts/release-files.sh    # signs a release, so that installed copies accept it as an update
 ```
 
 `GitHubClientID` in `Resources/Info.plist` is the public ID of Mergrove's sign-in on GitHub, not a secret. For
-your own version, register an OAuth app with Device Flow turned on and use its ID.
+your own version, register an OAuth app with Device Flow turned on and use its ID. Also change `UpdateFeed`, `UpdateFiles` and
+`UpdateKey` there, or remove them, so that your version isn't replaced by this one.
 
 Debug switches (environment variables), e.g. `MERGROVE_DEMO=1 build.noindex/Mergrove.app/Contents/MacOS/Mergrove`:
 
@@ -154,6 +165,7 @@ Debug switches (environment variables), e.g. `MERGROVE_DEMO=1 build.noindex/Merg
 | `MERGROVE_PINS=owner/a,owner/b` | Shows these pins without saving them |
 | `MERGROVE_EDIT=1` | Starts with the pins being edited |
 | `MERGROVE_GH=/usr/bin/false` | Acts as if `gh` were signed out |
+| `MERGROVE_UPDATE=1` | Installs a new version without asking, if there is one |
 
 ## How it works
 
@@ -163,6 +175,9 @@ Debug switches (environment variables), e.g. `MERGROVE_DEMO=1 build.noindex/Merg
   requests and nothing else, once each.
 - **Code colors** come from a small scanner written for the app (`Syntax.swift`, `Languages.swift`), so nothing is
   loaded from the web.
+- **Updates** (`Updater.swift`) are named by `updates/mergrove.json` on the main branch, because the repository's latest release
+  may be another app. The checksums of each release are signed with a key that isn't in the repository. On every push GitHub
+  updates a real copy of the app from start to finish (`Scripts/test-update.sh`).
 - **Mermaid diagrams** are drawn by a copy of Mermaid inside the app, in a hidden page that has no network access.
 
 ## License

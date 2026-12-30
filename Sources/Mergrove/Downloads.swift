@@ -38,6 +38,17 @@ final class Downloads {
             catch { states[file.key] = .failed((error as? GitHubError)?.message ?? "The file couldn't be saved there") }
         }
     }
+    /// Saves something that is here already. False when you change your mind.
+    func save(_ data: Data, as name: String) async throws -> Bool {
+        guard let place = await choosePlace(name) else { return false }
+        try await Task.detached {
+            let file = FileManager.default.temporaryDirectory.appending(path: "mergrove-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: file) }
+            try data.write(to: file)
+            try GitHubClient.keep(file, at: place)
+        }.value
+        return true
+    }
     func stop(_ id: Int) { tasks[id]?.cancel() }
     func stopAll() { for task in tasks.values { task.cancel() }; states = [:] }
 

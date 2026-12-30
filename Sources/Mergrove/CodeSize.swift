@@ -34,8 +34,8 @@ struct ZoomButtons: View {
                 }
                 .buttonStyle(.plain).help("Back to the normal size").accessibilityLabel("Normal code size")
             }
-            ZoomButton(symbol: "minus", name: "Smaller code", near: near) { store.zoom(-1) }.disabled(store.codeSize == CodeSize.all.first)
-            ZoomButton(symbol: "plus", name: "Bigger code", near: near) { store.zoom(1) }.disabled(store.codeSize == CodeSize.all.last)
+            QuietButton(symbol: "minus", name: "Smaller code", near: near) { store.zoom(-1) }.disabled(store.codeSize == CodeSize.all.first)
+            QuietButton(symbol: "plus", name: "Bigger code", near: near) { store.zoom(1) }.disabled(store.codeSize == CodeSize.all.last)
         }
         .fixedSize()
         // They light up a little before the pointer is on them.
@@ -44,16 +44,20 @@ struct ZoomButtons: View {
     }
 }
 
-private struct ZoomButton: View {
+/// A small round button without a background until the pointer is on it.
+struct QuietButton: View {
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
-    let symbol: String, name: String, near: Bool, action: () -> Void
+    let symbol: String, name: String
+    var near = true, color: Color?
+    let action: () -> Void
 
     var body: some View {
         let lit = hovering && enabled
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 11, weight: .medium))
-                .foregroundStyle(lit ? Palette.mist : Palette.lichen.opacity(!enabled ? 0.25 : near ? 1 : 0.55))
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(color ?? (lit ? Palette.mist : Palette.lichen.opacity(!enabled ? 0.25 : near ? 1 : 0.55)))
                 .frame(width: 26, height: 26).background(lit ? Palette.raised : .clear, in: .circle).contentShape(.circle)
         }
         .buttonStyle(Press()).help(name).accessibilityLabel(name)

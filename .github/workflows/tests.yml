@@ -27,3 +27,13 @@ jobs:
           swift build --build-tests
       - name: Test
         run: Scripts/test.sh --skip-build
+  update:
+    name: Update a real copy
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Update
+        run: Scripts/test-update.sh

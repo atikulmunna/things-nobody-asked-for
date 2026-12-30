@@ -213,6 +213,10 @@ actor GitHubClient {
         catch { throw GitHubError.offline }
         defer { try? FileManager.default.removeItem(at: file) }
         guard let code = (answer as? HTTPURLResponse)?.statusCode, code == 200 else { throw GitHubError(status: (answer as? HTTPURLResponse)?.statusCode) }
+        try Self.keep(file, at: place)
+    }
+    /// Moves a finished file to the place you chose.
+    static func keep(_ file: URL, at place: URL) throws {
         // Marked as downloaded, as a browser does, so macOS checks a program in it before running it.
         var marked = file, values = URLResourceValues()
         values.quarantineProperties = [kLSQuarantineAgentNameKey as String: "Mergrove", kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
@@ -285,7 +289,7 @@ private final class StayOnGitHub: NSObject, URLSessionTaskDelegate {
 }
 
 /// Says how much of a download has arrived.
-private final class Meter: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class Meter: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let moved: @Sendable (Double) -> Void
     private var watch: NSKeyValueObservation?
     init(_ moved: @escaping @Sendable (Double) -> Void) { self.moved = moved }
@@ -298,6 +302,7 @@ private final class Meter: NSObject, URLSessionTaskDelegate, @unchecked Sendable
 
 enum API {
     struct Stored: Decodable, Sendable { let downloadUrl: URL? }
+    struct Numbered: Decodable, Sendable { let id: Int }
     struct Runs: Decodable, Sendable { let workflowRuns: [WorkflowRun], totalCount: Int? }
     struct WorkflowRun: Decodable, Sendable {
         let id: Int, workflowId: Int, runNumber: Int

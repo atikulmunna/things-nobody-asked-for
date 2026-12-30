@@ -24,5 +24,11 @@
 	<string>26.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>UpdateFeed</key>
+	<string>https://raw.githubusercontent.com/atikulmunna/things-nobody-asked-for/main/updates/mergrove.json</string>
+	<key>UpdateFiles</key>
+	<string>https://github.com/atikulmunna/things-nobody-asked-for/releases/download/</string>
+	<key>UpdateKey</key>
+	<string>wKBqd+5BjyHT+TBoKaiTEBTplv5ggiuID2UttKSU/5w=</string>
 </dict>
 </plist>

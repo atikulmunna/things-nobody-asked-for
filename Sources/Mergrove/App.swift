@@ -21,12 +21,21 @@ struct MergroveApp: App {
                 .preferredColorScheme(.dark)
                 .tint(Palette.blue)
                 .task { await store.checkAlerts() }
+                .task { await store.keepUpdated() }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await store.checkAlerts() } }
         }
         .defaultSize(width: 1180, height: 720)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button(store.updater.found.map { "Update to Mergrove \($0.version)…" } ?? "Check for Updates…") {
+                    NSApplication.shared.windows.first { $0.isMiniaturized }?.deminiaturize(nil)
+                    Task { await store.updater.ask() }
+                }
+                .disabled(store.demo || !store.updater.isAble || store.updater.state != .idle)
+            }
             CommandGroup(after: .appSettings) {
                 Toggle("Tell Me When Runs Finish", isOn: Binding(get: { store.alerts.on }, set: { on in Task { await store.tellMe(on) } })).disabled(store.demo)
+                Toggle("Check for Updates Automatically", isOn: Bindable(store.updater).byItself).disabled(store.demo || !store.updater.isAble)
                 Button(store.account.name.map { "Sign Out of \($0)…" } ?? "Sign Out…") { store.asksToSignOut = true }.disabled(!store.ready || store.demo)
             }
             CommandGroup(before: .sidebar) {
@@ -128,6 +137,7 @@ struct MainView: View {
             Text(store.account.access == .own ? "Mergrove forgets your login. To take away its access as well, remove Mergrove under Applications in your GitHub settings."
                  : "Mergrove stops using the login of GitHub's command line tool. The tool itself stays signed in.")
         }
+        .modifier(UpdateQuestion())
         // Links to things the app can show open here; the rest go to the browser.
         .environment(\.openURL, OpenURLAction { url in
             if let route = Route(link: url) { store.open(route); return .handled }
@@ -163,6 +173,25 @@ struct MainView: View {
     }
 }
 
+/// Asks before Mergrove quits to make room for a new version.
+struct UpdateQuestion: ViewModifier {
+    @Environment(Store.self) private var store
+    func body(content: Content) -> some View {
+        let updater = store.updater
+        content.confirmationDialog("Mergrove \(updater.found?.version ?? "") is available", isPresented: Bindable(updater).asks, titleVisibility: .visible) {
+            Button("Install and Reopen") { Task { await updater.install() } }
+            Button("What's New") { if let update = updater.found { Task { await store.showNews(of: update) } } }
+            Button("Later", role: .cancel) {}
+        } message: { Text(message) }
+    }
+    private var message: String {
+        let isWriting = store.drafts.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return ["You have \(store.updater.running.version). \(store.updater.found?.notes ?? "")",
+                "Mergrove quits and reopens by itself." + (isWriting ? " Post the comment you're writing first, or it's gone." : ""),
+                store.account.access == .own ? "macOS may ask about your saved login. Choose Always Allow." : ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+}
+
 /// One line of glass at the bottom: news, or why the data is getting old.
 private struct Notices: View {
     @Environment(Store.self) private var store
@@ -172,10 +201,17 @@ private struct Notices: View {
 
     var body: some View {
         ZStack {
-            if let notice = store.notice {
-                Button { if let route = notice.route { store.open(route) } else if notice.opensSettings { store.alerts.openSettings() }; store.notice = nil } label: {
+            if let progress = store.updater.progress {
+                HStack(spacing: 9) {
+                    Ring([Arc(phase: .running, progress: max(progress.share, 0.03))], size: 15)
+                    pill(progress.text)
+                }
+                .modifier(Glass()).transition(.opacity)
+            } else if let notice = store.notice {
+                Button { if let route = notice.route { store.open(route) } else if notice.opensSettings { store.alerts.openSettings() } else if notice.offersUpdate { store.updater.asks = true }; store.notice = nil } label: {
                     HStack(spacing: 9) {
-                        Ring(notice.waits ? .waiting : notice.passed ? .passed : .failed, size: 15)
+                        if notice.offersUpdate { Image(systemName: "arrow.down.circle").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.blue) }
+                        else { Ring(notice.waits ? .waiting : notice.passed ? .passed : .failed, size: 15) }
                         pill(notice.text)
                     }
                     .modifier(Glass())

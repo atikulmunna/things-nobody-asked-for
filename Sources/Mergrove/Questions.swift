@@ -152,6 +152,10 @@ extension GitHubClient {
             return answer.repository?.releases
         }
     }
+    nonisolated func releaseNumber(_ repo: String, tag: String) async throws -> Int {
+        let found: API.Numbered = try await get("repos/\(repo)/releases/tags/\(Self.escape(tag))")
+        return found.id
+    }
     nonisolated func release(_ repo: String, _ id: Int) async throws -> API.Release { try await get("repos/\(repo)/releases/\(id)") }
     static func escape(_ path: String) -> String {
         path.split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? "" }.joined(separator: "/")

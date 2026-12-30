@@ -623,10 +623,17 @@ struct CodeFile: Sendable {
     let data: Data
     var lines: [LogText.Line] = []
     var paint: [Paint] = []
+    var isText: Bool { !data.prefix(8000).contains(0) }
+    /// How long it is, for the row above it. A line break at the end doesn't begin another line.
+    var facts: String {
+        let count = lines.last?.text.isEmpty == true ? lines.count - 1 : lines.count
+        let size = Int64(data.count).formatted(.byteCount(style: .file))
+        return data.isEmpty ? "Empty" : count == 0 ? size : "\(count.formatted()) line\(count == 1 ? "" : "s"), \(size)"
+    }
 
     init(_ data: Data, path: String) {
         self.data = data
-        guard data.count <= 2_000_000, !data.prefix(8000).contains(0) else { return }
+        guard data.count <= 2_000_000, isText else { return }
         let text = String(decoding: data, as: UTF8.self)
         lines = text.components(separatedBy: "\n").map { LogText.Line(text: $0, isError: false, isHeading: false) }
         paint = Syntax.paint(text, Language.of(path: path) ?? (text.hasPrefix("#!") ? (text.prefix(60).contains("python") ? .python : .shell) : nil))
