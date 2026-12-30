@@ -5,7 +5,7 @@ import JunkDroidCore
 /// whole app (cleaning included) without touching real files.
 enum Demo {
     static let isOn = ProcessInfo.processInfo.environment["JUNKDROID_DEMO"] != nil
-    /// With this ending macOS doesn't take the stand-ins in it for installed apps.
+    /// Spotlight leaves a folder with this ending alone.
     static let root = FileManager.default.temporaryDirectory.appendingPathComponent("JunkDroidDemo-\(getpid()).noindex", isDirectory: true)
     /// A made-up Docker. JUNKDROID_DOCKER=off pretends it isn't running.
     nonisolated(unsafe) private static var dockerUnused: Int64 = 3_400_000_000
@@ -55,6 +55,11 @@ enum Demo {
         guard play == "undo" else { return }
         try? await Task.sleep(for: .seconds(2))
         model.undo()
+    }
+
+    /// The real app behind a stand-in. Asking macOS for a stand-in's own icon would make it count as an installed app.
+    static func original(of url: URL) -> URL {
+        url.pathExtension == "app" ? URL(fileURLWithPath: "/Applications/\(url.lastPathComponent)") : url
     }
 
     static func prepare() {

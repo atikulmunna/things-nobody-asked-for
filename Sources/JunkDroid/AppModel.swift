@@ -523,7 +523,7 @@ enum Icons {
     private static var cache: [URL: NSImage] = [:]
     static func icon(for url: URL) -> NSImage {
         if let icon = cache[url] { return icon }
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        let icon = NSWorkspace.shared.icon(forFile: Demo.isOn ? Demo.original(of: url).path : url.path)
         cache[url] = icon
         return icon
     }
