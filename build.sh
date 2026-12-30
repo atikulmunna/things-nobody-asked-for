@@ -9,6 +9,7 @@ swift build -c release --product Mergrove "${ARCHS[@]}"
 APP=build.noindex/Mergrove.app
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$(swift build -c release "${ARCHS[@]}" --show-bin-path)/Mergrove" "$APP/Contents/MacOS/"
+strip -S "$APP/Contents/MacOS/Mergrove" # removes the paths of this Mac's folders
 # SwiftPM records the deployment target as the SDK version, and macOS picks the app's look from that number.
 BIN="$APP/Contents/MacOS/Mergrove"
 vtool -set-build-version macos 26.0 "$(xcrun --sdk macosx --show-sdk-version)" -replace -output "$BIN" "$BIN" 2>/dev/null
