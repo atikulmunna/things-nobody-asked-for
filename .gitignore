@@ -2,3 +2,6 @@
 build.noindex/
 dist/
 .DS_Store
+# The key that signs updates, and its backup, must never be published.
+update-signing-key.txt
+*.key
