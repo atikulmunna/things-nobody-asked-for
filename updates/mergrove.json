@@ -1,0 +1,7 @@
+{
+  "version": "1.5.0",
+  "build": 8,
+  "tag": "mergrove-v1.5.0",
+  "dmg": "Mergrove-1.5.0.dmg",
+  "notes": "Copy a whole file or save it with the buttons above it, and Mergrove now updates itself."
+}
