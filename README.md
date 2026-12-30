@@ -7,7 +7,7 @@
 <p align="center">GitHub as a native Mac app: your repositories, reviews and workflow runs, without the clutter.</p>
 
 <p align="center">
-  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mergrove-v1.4.0/Mergrove-1.4.0.dmg"><img src="docs/download.png" width="208" alt="Download Mergrove for Mac"></a>
+  <a href="https://github.com/atikulmunna/things-nobody-asked-for/releases/download/mergrove-v1.5.0/Mergrove-1.5.0.dmg"><img src="docs/download.png" width="208" alt="Download Mergrove for Mac"></a>
 </p>
 
 <table>
@@ -101,12 +101,12 @@ the website's job. The arrow at the top right opens the page you're on in your b
 
 ## Install
 
-Download `Mergrove-1.4.0.dmg` from the [1.4.0 release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mergrove-v1.4.0),
+Download `Mergrove-1.5.0.dmg` from the [1.5.0 release](https://github.com/atikulmunna/things-nobody-asked-for/releases/tag/mergrove-v1.5.0),
 open it and drag Mergrove into Applications.
 
 The app isn't notarized by Apple, so macOS blocks it the first time you open it: click Done, then
 open System Settings › Privacy & Security and click **Open Anyway** next to Mergrove. You only need to
-do this once. Requires macOS 26 Tahoe or newer, on Apple silicon or Intel.
+do this once: from 1.5.0 on, Mergrove updates itself. Requires macOS 26 Tahoe or newer, on Apple silicon or Intel.
 
 Then sign in, either way:
 
