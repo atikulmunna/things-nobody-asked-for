@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "build": 10,
+  "tag": "junkdroid-v1.0.0",
+  "dmg": "JunkDroid-1.0.0.dmg",
+  "notes": "The first release: caches, leftovers of deleted apps, unused container build caches, and apps with everything they left around."
+}
